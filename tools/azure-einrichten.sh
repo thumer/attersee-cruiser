@@ -14,9 +14,13 @@ ID=$(az staticwebapp show -n "$APP" -g "$RG" --query id -o tsv | s); HOST=$(az s
 CID=$(az ad app list --display-name "$NAME" --query "[0].appId" -o tsv | s); [ -n "$CID" ] || CID=$(az ad app create --display-name "$NAME" --query appId -o tsv | s)
 az ad sp show --id "$CID" -o none 2>/dev/null || { az ad sp create --id "$CID" -o none; sleep 20; }
 # Vertrauen nur fuer die Umgebung "production" dieses einen Repositorys
-if [ -z "$(az ad app federated-credential list --id "$CID" --query "[?name=='github-production'].name" -o tsv | s)" ]; then
-  T=$(mktemp); echo "{\"name\":\"github-production\",\"issuer\":\"https://token.actions.githubusercontent.com\",\"subject\":\"repo:$REPO:environment:production\",\"audiences\":[\"api://AzureADTokenExchange\"]}" > "$T"
-  F=$T; command -v cygpath >/dev/null && F=$(cygpath -m "$T"); az ad app federated-credential create --id "$CID" --parameters "$F" -o none; rm "$T"
+# GitHub liefert bei neuen Repositorys einen Namen mit festen Nummern (repo:name@id/repo@id), darum dort nachfragen
+VOR=$(gh api "repos/$REPO/actions/oidc/customization/sub" --jq '.sub_claim_prefix // empty' 2>/dev/null | s || true); SUBJ="${VOR:-repo:$REPO}:environment:production"
+IST=$(az ad app federated-credential list --id "$CID" --query "[?name=='github-production'].subject" -o tsv | s)
+if [ "$IST" != "$SUBJ" ]; then
+  T=$(mktemp); echo "{\"name\":\"github-production\",\"issuer\":\"https://token.actions.githubusercontent.com\",\"subject\":\"$SUBJ\",\"audiences\":[\"api://AzureADTokenExchange\"]}" > "$T"
+  F=$T; command -v cygpath >/dev/null && F=$(cygpath -m "$T")
+  if [ -z "$IST" ]; then az ad app federated-credential create --id "$CID" --parameters "$F" -o none; else az ad app federated-credential update --id "$CID" --federated-credential-id github-production --parameters "$F" -o none; fi; rm "$T"
 fi
 # Rechte nur auf diese eine Web-App, nicht auf Gruppe oder Abo
 SP=$(az ad sp show --id "$CID" --query id -o tsv | s)
