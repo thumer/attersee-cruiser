@@ -10,7 +10,7 @@ Mit dem Elektroboot über den echten Attersee, direkt im Browser. Gelände, Ufer
 
 ## Steuerung
 
-| | Handy (quer) | PC | Gamepad |
+| | Handy (quer oder hoch) | PC | Gamepad |
 |---|---|---|---|
 | Lenken | linker Daumen, Stick entsteht dort, wo du tippst | A / D | linker Stick |
 | Gas, Bremse | Tasten rechts | W / S | RT / LT |
