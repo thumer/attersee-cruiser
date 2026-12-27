@@ -8,7 +8,7 @@ canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-actio
 #kmh{font-size:58px;font-weight:600;line-height:.95;letter-spacing:-.02em}#kmh small{font-size:17px;font-weight:400;margin-left:6px;opacity:.85}#neben{opacity:.92;margin-top:4px}
 #akku{width:168px;height:5px;border-radius:3px;background:#fff3;margin-top:7px;overflow:hidden}#akku i{display:block;height:100%;background:#8fe3b0}
 #karte{right:calc(18px + var(--r));bottom:calc(18px + var(--u));width:132px;height:176px;border-radius:12px;background:#0a2730a8;pointer-events:auto}
-#leiste{top:calc(14px + var(--o));right:calc(16px + var(--r));display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;max-width:min(720px,72vw);z-index:4}
+#leiste{top:calc(14px + var(--o));right:calc(16px + var(--r));display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;max-width:min(1000px,80vw);z-index:4}
 button{font:inherit;color:#fff;background:#0a2730b8;border:1px solid #ffffff2e;border-radius:10px;padding:8px 12px;min-height:40px;cursor:pointer;touch-action:manipulation}
 @media (hover:hover){button:hover{background:#12424fd0}}button:focus-visible{outline:2px solid #8fd8e8;outline-offset:2px}button.an{background:#e9f4f5;color:#0a2730;border-color:#e9f4f5}button kbd{font:inherit;opacity:.6;margin-left:6px;font-size:12px}
 #panel{top:calc(66px + var(--o));right:calc(16px + var(--r));width:290px;background:#0a2730e6;border:1px solid #ffffff24;border-radius:14px;padding:16px;display:none;z-index:6}#panel.auf{display:block}
@@ -33,7 +33,7 @@ button{font:inherit;color:#fff;background:#0a2730b8;border:1px solid #ffffff2e;b
 .rund.an{transform:scale(.93);color:#fff;border-color:#fff;background:#12424f}
 #pGas{width:116px;height:116px;right:0;bottom:0;background:#0f9aa0c0;border-color:#8ff0ecaa}#pGas.an{background:#13c4c4}#pGas.fest{box-shadow:0 0 0 5px #ffb35c,0 3px 14px #0005}#pGas b{font-size:14px}
 #pBremse{width:78px;height:78px;right:128px;bottom:2px}#pTurbo{width:82px;height:82px;right:112px;bottom:92px;background:conic-gradient(#ff7a4d calc(var(--t,1)*360deg),#0a2730b0 0);color:#fff;border-color:#ffd0a8aa}#pTurbo svg{stroke:none}#pTurbo.an{background:conic-gradient(#ff9a5c calc(var(--t,1)*360deg),#0a2730b0 0)}
-#pAus{width:66px;height:66px;right:14px;bottom:134px}body.fuss #pTurbo{visibility:hidden}
+#pAus{width:66px;height:66px;right:14px;bottom:134px}#pTrink{width:62px;height:62px;right:202px;bottom:76px;border-color:#ffd25caa}body.fuss #pTurbo,body.fuss #pTrink{visibility:hidden}
 body.t #tacho{left:50%;transform:translateX(-50%);bottom:calc(20px + var(--u));text-align:center}body.t #kmh{font-size:42px}body.t #neben{font-size:13px}body.t #akku{margin:5px auto 0;width:120px}
 body.t #karte{right:auto;left:calc(16px + var(--l));top:calc(12px + var(--o));bottom:auto;width:78px;height:104px;z-index:3}
 body.t #leiste button{border-radius:12px;min-height:44px;min-width:76px}body.t button{font-size:14px}body.t .rund{font-size:11px}
