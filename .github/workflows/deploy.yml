@@ -1,0 +1,43 @@
+name: Veröffentlichen
+on:
+  push: { branches: [main] }
+  workflow_dispatch:
+permissions: { contents: read, id-token: write }
+concurrency: { group: deploy, cancel-in-progress: true }
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: { name: production, url: "${{ steps.ziel.outputs.url }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bauen
+        run: python3 tools/build.py
+      - name: Bei Azure anmelden
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Schlüssel der Web-App holen
+        id: ziel
+        run: |
+          t=$(az staticwebapp secrets list -n "$APP" -g "$RG" --query properties.apiKey -o tsv); echo "::add-mask::$t"; echo "token=$t" >> "$GITHUB_OUTPUT"
+          echo "url=https://$(az staticwebapp show -n "$APP" -g "$RG" --query defaultHostname -o tsv)" >> "$GITHUB_OUTPUT"
+        env: { APP: attersee-cruiser, RG: rg-attersee-cruiser }
+      - name: Hochladen
+        uses: Azure/static-web-apps-deploy@v1
+        with:
+          azure_static_web_apps_api_token: ${{ steps.ziel.outputs.token }}
+          action: upload
+          app_location: dist
+          skip_app_build: true
+          skip_api_build: true
+      - name: Online prüfen
+        run: |
+          for p in "" main.js sw.js manifest.webmanifest assets/boat_m.glb assets/figur.glb data/world.json; do
+            for i in 1 2 3 4 5 6; do c=$(curl -s -o /tmp/x -w '%{http_code}' "$URL/$p"); [ "$c" = 200 ] && break; sleep 10; done
+            echo "$c $(stat -c %s /tmp/x) /$p"; [ "$c" = 200 ] || exit 1
+          done
+          curl -s "$URL/sw.js" | cmp - dist/sw.js
+        env: { URL: "${{ steps.ziel.outputs.url }}" }

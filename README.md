@@ -1,0 +1,56 @@
+<img src="app/icon-192.png" width="96" align="right" alt="">
+
+# Attersee Cruiser
+
+**Leinen los. Der See gehört dir.**
+
+Mit dem Elektroboot über den echten Attersee, direkt im Browser. Gelände, Ufer, Orte und Wälder stammen aus amtlichen Geodaten, Wetter und Uhrzeit stellst du selbst ein. Auf dem Handy spielt es sich wie mit einem Controller, installiert läuft es auch ohne Netz.
+
+![Fahrt am Westufer](app/vorschau.jpg)
+
+## Steuerung
+
+| | Handy (quer) | PC | Gamepad |
+|---|---|---|---|
+| Lenken | linker Daumen, Stick entsteht dort, wo du tippst | A / D | linker Stick |
+| Gas, Bremse | Tasten rechts | W / S | RT / LT |
+| Tempomat | Gas doppelt antippen | | |
+| Turbo | Blitz-Taste, lädt sich wieder auf | Leertaste | A |
+| Umschauen | über das Bild wischen | Maus ziehen | rechter Stick |
+| Ego- oder Verfolgersicht | Kamera | V | Y |
+| Aussteigen, einsteigen | Raus / Boot | E | B |
+| Motor, Plane, Fender, Sonnenschutz, Wetter, Zeit | Menü | M, P, F, B | X, LB, RB |
+
+## Als App installieren
+
+- **iPhone:** in Safari öffnen, „Teilen“, „Zum Home-Bildschirm“.
+- **Android, Windows, Mac:** auf dem Startbild „Als App installieren“ antippen.
+
+Beim ersten Start werden rund 30 MB für den Betrieb ohne Netz gespeichert. Nach einem Update wird nur geladen, was sich geändert hat.
+
+## Entwickeln
+
+Kein Bundler, keine Abhängigkeiten. `app/` ist die ganze Anwendung.
+
+```
+python tools/build.py
+python -m http.server 8124 --directory dist
+```
+
+Dann `http://localhost:8124` öffnen. Nützliche Parameter: `?mobil` zeigt die Handy-Oberfläche am PC, `?sw` schaltet den Offline-Speicher lokal ein.
+
+`tools/icon/icon.py` erzeugt alle Symbole aus `icon.svg`.
+
+## Veröffentlichen
+
+Jeder Push auf `main` baut das Spiel und lädt es über GitHub Actions in eine Azure Static Web App (siehe `.github/workflows/deploy.yml`). Die Anmeldung läuft über OpenID Connect, es liegt kein Azure-Passwort im Repository.
+
+## Quellen
+
+- Gelände: © BEV, Bundesamt für Eich- und Vermessungswesen, ALS-Höhendaten (CC BY 4.0)
+- Luftbild: © [basemap.at](https://basemap.at) (CC BY 4.0)
+- Ufer, Gebäude, Stege: © [OpenStreetMap](https://www.openstreetmap.org/copyright)-Mitwirkende (ODbL)
+- Grafik: [three.js](https://threejs.org) (MIT, siehe `app/lib/three-LICENSE.txt`)
+- Spielfigur: [ICT-FaceKit](https://github.com/USC-ICT/ICT-FaceKit) (MIT, siehe `app/lib/ICT-FaceKit-LICENSE.txt`) für die Kopfform, Human Base Meshes von Blender Studio (CC0) für den Körper. Der Kapitän ist frei erfunden.
+
+Ein privates Fanprojekt, ohne Verbindung zu einem Bootshersteller.
