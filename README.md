@@ -53,6 +53,6 @@ Einmalig richtet `tools/azure-einrichten.sh` die Web-App, das Deployer-Konto und
 - Ufer, Gebäude, Stege: © [OpenStreetMap](https://www.openstreetmap.org/copyright)-Mitwirkende (ODbL)
 - Bäume und Sträucher: Modelle von [Poly Haven](https://polyhaven.com) (CC0)
 - Grafik: [three.js](https://threejs.org) (MIT, siehe `app/lib/three-LICENSE.txt`)
-- Spielfigur: [ICT-FaceKit](https://github.com/USC-ICT/ICT-FaceKit) (MIT, siehe `app/lib/ICT-FaceKit-LICENSE.txt`) für die Kopfform, Human Base Meshes von Blender Studio (CC0) für den Körper. Der Kapitän ist frei erfunden.
+- Spielfigur: [ICT-FaceKit](https://github.com/USC-ICT/ICT-FaceKit) (MIT, siehe `app/lib/ICT-FaceKit-LICENSE.txt`) für die Kopfform, Human Base Meshes von Blender Studio (CC0) für den Körper. Das Gesicht des Kapitäns ist mit Einverständnis nach einer echten Person gestaltet.
 
 Ein privates Fanprojekt, ohne Verbindung zu einem Bootshersteller.
