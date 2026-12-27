@@ -43,7 +43,7 @@ Dann `http://localhost:8124` öffnen. Nützliche Parameter: `?mobil` zeigt die H
 
 ## Veröffentlichen
 
-Jeder Push auf `main` baut das Spiel und lädt es über GitHub Actions in eine Azure Static Web App (siehe `.github/workflows/deploy.yml`). Die Anmeldung läuft über OpenID Connect, es liegt kein Azure-Passwort im Repository.
+Einmalig richtet `tools/azure-einrichten.sh` die Web-App, das Deployer-Konto und die GitHub-Secrets ein. Danach gilt: Jeder Push auf `main` baut das Spiel und lädt es über GitHub Actions in eine Azure Static Web App (siehe `.github/workflows/deploy.yml`). Die Anmeldung läuft über OpenID Connect, es liegt kein Azure-Passwort im Repository.
 
 ## Quellen
 
