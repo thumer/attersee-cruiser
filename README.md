@@ -22,6 +22,8 @@ Im Hauptmenü anklicken. Der See ist voller Verrückter in Haien, Badewannen, Ma
 
 ## Steuerung
 
+Im Spiel jederzeit nachzuschlagen: **F1** oder „Steuerung“ im Hauptmenü, am Handy unter „Menü“.
+
 | | Handy (quer oder hoch) | PC | Gamepad |
 |---|---|---|---|
 | Lenken | linker Daumen, Stick entsteht dort, wo du tippst | A / D | linker Stick |
