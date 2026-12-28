@@ -14,7 +14,7 @@ Im Hauptmenü anklicken. Der See ist voller Verrückter in Haien, Badewannen, Ma
 
 ![Boot entern](docs/gta.jpg)
 
-- **Boote entern:** nah heranfahren oder hinschwimmen, dann „Entern“ (E). Der Fahrer geht baden. 18 Boote fahren sich unterschiedlich, das Piratenschiff feuert beim Hupen die Kanonen ab.
+- **Boote kapern:** nah heranfahren oder hinschwimmen, dann „Boot kapern“ (E). Der Fahrer geht baden. 18 Boote fahren sich unterschiedlich, das Piratenschiff feuert beim Hupen die Kanonen ab.
 - **Fahndung:** Mit den Sternen kommt die Seepolizei. Abhängen, oder einen Krapfen finden.
 - **Aufträge, Schanzen, Kisten:** Geld gibt es für Versenktes, Sprünge, knappes Vorbeifahren und erledigte Aufträge.
 - **Radio:** fünf Sender, komplett im Browser komponiert und berechnet, keine fremde Musik.
@@ -33,7 +33,7 @@ Im Spiel jederzeit nachzuschlagen: **F1** oder „Steuerung“ im Hauptmenü, am
 | Umschauen | über das Bild wischen | Maus ziehen | rechter Stick |
 | Ego- oder Verfolgersicht | Kamera | V | Y |
 | Aus dem Getränkehalter trinken | Prost | C | Steuerkreuz oben |
-| Aussteigen, einsteigen, entern | Raus / Boot / Entern | E | B |
+| Aussteigen, einsteigen, Boot kapern | Raus / Boot / Kapern | E | B |
 | Molli werfen (GTA) | Molli | Q | RB |
 | Radio, Hupe (GTA) | Radio, Hupe | N, H | LB, rechter Stick drücken |
 | Hauptmenü | Menü, dann „Zum Hauptmenü“ | Esc | Start |
