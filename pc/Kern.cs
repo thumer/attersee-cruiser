@@ -34,7 +34,7 @@ public unsafe sealed class Kern : IDisposable
     public readonly List<Zug> Zuege = new(); public readonly float[] Szene = new float[104]; public readonly float[] Wellen = new float[100]; public byte[] Knochen => Pu[ubo[2]]?.D; public byte[] StoffTab => ubo[1] > 0 ? Pu[ubo[1]].D : null; public int StoffFassung => ubo[1] > 0 ? Pu[ubo[1]].Fassung : 0;
     public readonly List<string> Stoffnamen = new(); bool sammle; public float[] Boot_i = new float[16];
     // Oberflaeche und Ton: Auftraege fuer die Weboberflaeche
-    public readonly StringBuilder Ui = new(); readonly Dictionary<string, string> zuletzt = new(); public Action<string, double> Tu; public Action<string, string> Merke; public readonly Stopwatch Uhr = Stopwatch.StartNew(); readonly Random rnd = new(4); public string Stand = ""; public readonly Bugw Bug = new(); Prog pSchritt, pSchaum; public float Regen;
+    public readonly StringBuilder Ui = new(); readonly Dictionary<string, string> zuletzt = new(); public Action<string, double> Tu; public Action<string, string> Merke; public readonly Stopwatch Uhr = Stopwatch.StartNew(); readonly Random rnd = new(4); public string Stand = ""; public readonly Bugw Bug = new(); Prog pSchritt, pSchaum, pEnde; public float Regen;
     readonly ConcurrentQueue<Action> fertig = new(); int offen; public int Offen => offen + fertig.Count;
 
     public Speicher Puffer(int i) => Pu[i]; public Feld Vao(int i) => Va[i]; public TexD Tex(int i) => Te[i];
@@ -70,7 +70,7 @@ public unsafe sealed class Kern : IDisposable
     public void Groesse(int w, int h, int iw, int ih) => Ruf("e_groesse", w, h, iw, ih);
     public void Lade() { while (fertig.TryDequeue(out var a)) a(); }
     public void Takt(double dt) { Lade(); Zuege.Clear(); Ruf("e_takt", dt); Welle(); }
-    void Welle() { if (pSchritt == null || !pSchritt.U.ContainsKey("L") || !pSchaum.U.ContainsKey("vor")) return; var u = pSchritt.U; var s = pSchaum.U; Bug.Da = true; Bug.L = u["L"][0]; Bug.dt = u["dt"][0]; Bug.mu = u["mu"][0]; Bug.dO = u["dO"]; Bug.q = u["q"]; Bug.prop = s["prop"][0]; Bug.gischt = s["gischt"][0]; Bug.tempo = s["tempo"][0]; Bug.bug = s["bug"]; Bug.heck = s["heck"]; Bug.vor = s["vor"]; }
+    void Welle() { if (pEnde != null && pEnde.U.TryGetValue("regen", out var rg)) Regen = rg[0]; if (pSchritt == null || !pSchritt.U.ContainsKey("L") || !pSchaum.U.ContainsKey("vor")) return; var u = pSchritt.U; var s = pSchaum.U; Bug.Da = true; Bug.L = u["L"][0]; Bug.dt = u["dt"][0]; Bug.mu = u["mu"][0]; Bug.dO = u["dO"]; Bug.q = u["q"]; Bug.prop = s["prop"][0]; Bug.gischt = s["gischt"][0]; Bug.tempo = s["tempo"][0]; Bug.bug = s["bug"]; Bug.heck = s["heck"]; Bug.vor = s["vor"]; }
     public void Zeichne(double dt) { Lade(); Zuege.Clear(); Ruf("e_zeichne", dt); Welle(); }
     public void Namen() { sammle = true; Stoffnamen.Clear(); Test("stoffe"); sammle = false; }
 
@@ -88,7 +88,7 @@ public unsafe sealed class Kern : IDisposable
         var p = Pr[prog]; if (p == null || p.Art == Art.Nichts || p.Tiefe || ubo[0] != szene0) return; var U = p.U; float[] g(string k) => U.TryGetValue(k, out var x) ? x : null; float f(string k) => g(k)?[0] ?? 0;
         var z = new Zug { Art = p.Art, Vao = vao, Ab = ab, N = n, Stueck = stueck, Durch = misch ? 1 : 0, T8 = einheit[8], T9 = einheit[9] };
         if (p.Art == Art.Boot) { z.Knoten = g("uKnoten"); z.Boot = g("uBoot"); z.Anz = (int)f("uAnz"); if (z.Anz > 0) { z.D = (float[])g("uD").Clone(); z.Dr = (float[])g("uDr").Clone(); } z.Russ = f("uRuss"); }
-        else if (p.Art == Art.Teil) { z.Boot = g("uBoot"); z.Pegel = f("uPegel"); } else if (p.Art == Art.Flotte) z.Inst = (int)f("uAb"); else if (p.Art == Art.Figur) { z.Tracht = f("uTracht"); z.Nass = f("uNass"); } else if (p.Art == Art.Saeule) { z.D = g("uM") ?? g("uP"); }
+        else if (p.Art == Art.Teil) { z.Boot = g("uBoot"); z.Pegel = f("uPegel"); } else if (p.Art == Art.Flotte) z.Inst = (int)f("uAb"); else if (p.Art == Art.Figur) { z.Tracht = f("uTracht"); z.Nass = f("uNass"); } else if (p.Art == Art.Saeule) { z.D = (float[])g("uO")?.Clone(); }
         Zuege.Add(z);
     }
     void Teil(int b, int ab, ReadOnlySpan<byte> d) { var x = Pu[b]; if (x == null) return; if (x.D.Length < ab + d.Length) Array.Resize(ref x.D, ab + d.Length); d.CopyTo(x.D.AsSpan(ab)); x.Fassung++; }
@@ -97,7 +97,7 @@ public unsafe sealed class Kern : IDisposable
 
     void Dienste()
     {
-        D["js_prog"] = (a, r) => { string v = Str(a[0].AsInt32(), a[1].AsInt32()), f = Str(a[2].AsInt32(), a[3].AsInt32()); var p = new Prog { Tiefe = f.Contains("void main(){}") }; p.Art = v.Contains("#define BOOT\n") ? Art.Boot : v.Contains("#define HAUT\n") ? Art.Figur : v.Contains("#define FLOTTE\n") ? Art.Flotte : v.Contains("#define TEIL\n") ? Art.Teil : v.Contains("out float vS, vC, vN") ? Art.Teilchen : v.Contains("in vec3 iv; out vec2 q; out float a") ? Art.Gischt : v.Contains("SAEULE") || f.Contains("SAEULE") ? Art.Saeule : Art.Nichts; if (f.Contains("uniform float dt, mu")) pSchritt = p; else if (f.Contains("gischt, N, tempo")) pSchaum = p; r[0] = Pr.Neu(p); };
+        D["js_prog"] = (a, r) => { string v = Str(a[0].AsInt32(), a[1].AsInt32()), f = Str(a[2].AsInt32(), a[3].AsInt32()); var p = new Prog { Tiefe = f.Contains("void main(){}") }; p.Art = v.Contains("#define BOOT\n") ? Art.Boot : v.Contains("#define HAUT\n") ? Art.Figur : v.Contains("#define FLOTTE\n") ? Art.Flotte : v.Contains("#define TEIL\n") ? Art.Teil : v.Contains("out float vS, vC, vN") ? Art.Teilchen : v.Contains("in vec3 iv; out vec2 q; out float a") ? Art.Gischt : v.Contains("SAEULE") || f.Contains("SAEULE") || v.Contains("vY = o*60.") ? Art.Saeule : f.Contains("uGischtT") && f.Contains("rand*.85") ? Art.Spur : Art.Nichts; if (f.Contains("uniform float dt, mu")) pSchritt = p; else if (f.Contains("gischt, N, tempo")) pSchaum = p; else if (f.Contains("uniform float bel, regen")) pEnde = p; r[0] = Pr.Neu(p); };
         D["js_ort"] = (a, r) => { Or.Add((Pr[a[0].AsInt32()], Str(a[1].AsInt32(), a[2].AsInt32()))); r[0] = Or.Count - 1; };
         D["js_nutze"] = (a, _) => prog = a[0].AsInt32(); D["js_i1"] = D["js_f1"] = (a, _) => Uni(a[0].AsInt32(), [K[1] == ValueKind.Int32 ? a[1].AsInt32() : F(a[1])]);
         D["js_f2"] = D["js_f3"] = D["js_f4"] = (a, _) => { var w = new float[a.Length - 1]; for (int i = 1; i < a.Length; i++) w[i - 1] = F(a[i]); Uni(a[0].AsInt32(), w); };

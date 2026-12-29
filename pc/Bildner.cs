@@ -5,9 +5,9 @@ using Vortice.Direct3D12;
 using Vortice.DXGI;
 namespace AtterseeReal;
 
-public unsafe sealed class Bildner : IDisposable
+public unsafe sealed partial class Bildner : IDisposable
 {
-    public readonly Gpu G; public readonly Ngx N; public Land Land; public int B, H, ZB, ZH; public bool RR; public int Guete = 0; public float Belichtung = 1; public string Meldung = "";
+    public readonly Gpu G; public readonly Ngx N; public Land Land; public int B, H, ZB, ZH; public bool RR; public int Guete = 0, Proben = 1; public float Belichtung = 1; public string Meldung = "";
     // Shader
     ID3D12PipelineState pPfad, pDurch, pMehr, pRausch, pKarte, pSchatten, pMip, pKugel, pStart, pLauf, pFft, pFftB, pRaus, pWMip, pBSchritt, pBRaus, pBSchaum, pMess, pRunter, pRauf, pEnde, pHaut, pDelle;
     // Bilder
@@ -21,7 +21,7 @@ public unsafe sealed class Bildner : IDisposable
         G = g; N = new Ngx(g.D); var u = System.Diagnostics.Stopwatch.StartNew(); var t = new List<Task>(); void P(Action a) => t.Add(Task.Run(a));
         P(() => pPfad = G.Rechner("pfad.hlsl")); foreach (var (n, s) in new (string, Action<ID3D12PipelineState>)[] { ("durchlass", x => pDurch = x), ("mehrfach", x => pMehr = x), ("rausch", x => pRausch = x), ("karte", x => pKarte = x), ("schattenkarte", x => pSchatten = x), ("mipmap", x => pMip = x), ("kugelf", x => pKugel = x) }) P(() => s(G.Rechner("himmel.hlsl", n)));
         foreach (var (n, s) in new (string, Action<ID3D12PipelineState>)[] { ("start", x => pStart = x), ("lauf", x => pLauf = x), ("fft", x => pFft = x), ("raus", x => pRaus = x), ("mip", x => pWMip = x), ("bschritt", x => pBSchritt = x), ("braus", x => pBRaus = x), ("bschaum", x => pBSchaum = x) }) P(() => s(G.Rechner("wellen.hlsl", n))); P(() => pFftB = G.Rechner("wellen.hlsl", "fft", "GN=1024"));
-        foreach (var (n, s) in new (string, Action<ID3D12PipelineState>)[] { ("messen", x => pMess = x), ("runter", x => pRunter = x), ("rauf", x => pRauf = x), ("ende", x => pEnde = x) }) P(() => s(G.Rechner("schluss.hlsl", n))); P(() => pHaut = G.Rechner("haut.hlsl", "haut")); P(() => pDelle = G.Rechner("haut.hlsl", "delle")); Task.WaitAll(t.ToArray()); Console.WriteLine($"Shader {u.Elapsed.TotalSeconds:0.0} s");
+        foreach (var (n, s) in new (string, Action<ID3D12PipelineState>)[] { ("messen", x => pMess = x), ("runter", x => pRunter = x), ("rauf", x => pRauf = x), ("ende", x => pEnde = x) }) P(() => s(G.Rechner("schluss.hlsl", n))); P(() => pHaut = G.Rechner("haut.hlsl", "haut")); P(() => pDelle = G.Rechner("haut.hlsl", "delle")); EffektShader(P); Task.WaitAll(t.ToArray()); Console.WriteLine($"Shader {u.Elapsed.TotalSeconds:0.0} s");
         const Format HDR = Format.R16G16B16A16_Float; lut = G.Textur(256, 64, HDR, true); mehr = G.Textur(32, 32, HDR, true); himmel = G.Textur(HB, HH, HDR, true, 7); himmelNeu = G.Textur(HB, HH, HDR, true); rausch3 = G.Textur(128, 128, Format.R8G8B8A8_UNorm, true, 1, 128); rauschF = G.Textur(32, 32, Format.R8G8B8A8_UNorm, true, 1, 32); wolkS = G.Textur(512, 512, Format.R16_Float, true);
         wStart = G.Textur(WN, WN, Format.R32G32B32A32_Float, true, 1, 3, true); wFft = G.Textur(WN, WN, Format.R32G32B32A32_Float, true, 1, 3, true); wAus = G.Textur(WN, WN, HDR, true, 10, 3, true); bugZ = G.Textur(BN, BN, Format.R32G32B32A32_Float, true, 1, 1, true); bugF = G.Textur(BN, BN, Format.R32G32B32A32_Float, true, 1, 1, true); bug = G.Textur(BN, BN, HDR, true); schaumA = G.Textur(BN, BN, Format.R16G16_Float, true); schaumB = G.Textur(BN, BN, Format.R16G16_Float, true);
         shP = G.Puffer(256, true); messP = G.Puffer(16, true); netzP = G.Puffer(32 * 60000, name: "Netze"); stoffP = G.Puffer(256 * 80); instP = G.Puffer(128 * 8192); bugP = G.Puffer(256); leer = G.Textur(4, 4, Format.R8G8B8A8_UNorm, false, 1, 1); detail = G.Textur(4, 4, Format.R8G8B8A8_UNorm, false, 1, 16, true);
@@ -33,7 +33,7 @@ public unsafe sealed class Bildner : IDisposable
     public void Groesse(int zb, int zh, float teiler)
     {
         G.WarteAlle(); foreach (var b in new[] { farbe, albD, albS, norm, tiefe, bew, weite, aus, Ende }.Concat(glanz)) G.Weg(b); glanz.Clear(); ZB = zb; ZH = zh; B = Math.Max(64, (int)Math.Round(zb / teiler)); H = Math.Max(64, (int)Math.Round(zh / teiler)); const Format HDR = Format.R16G16B16A16_Float;
-        farbe = G.Textur(B, H, HDR, true); albD = G.Textur(B, H, HDR, true); albS = G.Textur(B, H, HDR, true); norm = G.Textur(B, H, HDR, true); tiefe = G.Textur(B, H, Format.R32_Float, true); bew = G.Textur(B, H, Format.R16G16_Float, true); weite = G.Textur(B, H, Format.R16_Float, true); aus = G.Textur(ZB, ZH, HDR, true); Ende = G.Textur(ZB, ZH, Format.R8G8B8A8_UNorm, true);
+        farbe = G.Textur(B, H, HDR, true, malen: true); albD = G.Textur(B, H, HDR, true); albS = G.Textur(B, H, HDR, true); norm = G.Textur(B, H, HDR, true); tiefe = G.Textur(B, H, Format.R32_Float, true); bew = G.Textur(B, H, Format.R16G16_Float, true); weite = G.Textur(B, H, Format.R16_Float, true); aus = G.Textur(ZB, ZH, HDR, true, malen: true); Ende = G.Textur(ZB, ZH, Format.R8G8B8A8_UNorm, true);
         int w = ZB / 2, h = ZH / 2; for (int i = 0; i < 6 && w > 8 && h > 8; i++, w /= 2, h /= 2) { glanz.Add(G.Textur(w, h, Format.R11G11B10_Float, true)); glanz.Add(G.Textur(w, h, Format.R11G11B10_Float, true)); }
         RR = false; int g = teiler <= 1.01f ? 5 : teiler <= 1.55f ? 2 : teiler <= 1.75f ? 1 : teiler <= 2.1f ? 0 : 3; if (N.Da) G.Jetzt(() => RR = N.Lege(G.L, B, H, ZB, ZH, g, 0)); if (!RR) Meldung = "Entrauscher fehlt: " + N.Fehler; neu = true;
     }
@@ -71,9 +71,13 @@ public unsafe sealed class Bildner : IDisposable
         {
             var v = k.Vao(fig[0].Vao); var vs = k.Puffer(v.A[0].B); var vb = Lager(vbs, v.A[0].B, vs, out _); var ip = k.Puffer(v.Index); var ib = Lager(ibs, v.Index, ip, out _); int ecken = vs.D.Length / 40; if (hautA == null || hautA.N < vs.D.Length) { hautA = G.Puffer(vs.D.Length, true); hautB = G.Puffer(vs.D.Length, true); knP = G.Puffer(2880); hautNeu = true; } (hautA, hautB) = (hautB, hautA);
             G.Schranke(knP, ResourceStates.CopyDest); G.Lade(knP, k.Knochen.AsSpan(0, 2880)); G.Schranke(knP, ResourceStates.NonPixelShaderResource); G.Schranke(hautA, ResourceStates.UnorderedAccess); G.Rechne(pHaut, 0, [(uint)hautA.Uav, (uint)vb.Srv, (uint)knP.Srv, (uint)ecken], (ecken + 63) / 64, 1); G.Schranke(hautA, ResourceStates.NonPixelShaderResource); G.Schranke(hautB, ResourceStates.NonPixelShaderResource); var alt = hautNeu ? hautA : hautB; hautNeu = false;
-            var ber = new List<(int ab, int n)>(); foreach (var z in fig) { if (ber.Count > 0 && ber[^1].ab + ber[^1].n == z.Ab) ber[^1] = (ber[^1].ab, ber[^1].n + z.N); else ber.Add((z.Ab, z.N)); }
+var ber = new List<(int ab, int n)>(); kleid ??= new(); var ixs = MemoryMarshal.Cast<byte, uint>(ip.D); foreach (var z in fig) { int stf = BitConverter.ToUInt16(vs.D, (int)ixs[z.Ab] * 40 + 18); if (kleid.Ecken > 0 && stf < k.Stoffnamen.Count && k.Stoffnamen[stf] is "e:hemd_weiss" or "e:haut" or "e:knopf") continue; if (ber.Count > 0 && ber[^1].ab + ber[^1].n == z.Ab) ber[^1] = (ber[^1].ab, ber[^1].n + z.N); else ber.Add((z.Ab, z.N)); }
             void Teile(List<(int ab, int n)> r, byte maske, int basis, float durch) { for (int i = 0; i < r.Count; i++) { var key = (-1 - basis, i, 0); if (!blas.TryGetValue(key, out var b)) { blas[key] = b = new BlasG { Weich = true }; b.Netz = NetzNeu([0, 0, 0, 0, 0, 0, 0, 0]); } NetzSetze(b.Netz, [(uint)hautA.Srv, (uint)ib.Srv, (uint)r[i].ab, 2, (uint)alt.Srv, 0, (uint)vb.Srv, 0]); weich.Add((b, [Gpu.Dreiecke(hautA.Ort, 40, ecken, ib.Ort + (ulong)r[i].ab * 4, r[i].n)])); var fz = fig[0]; figT.Add((b, maske, new Vector4(fz.Tracht, fz.Nass, TexNr(k, fz.T8), 0), basis * 100 + i)); } }
-            figT.Clear(); Teile(ber, 1 | 8, 0, 0); Teile(figD.Select(z => (z.Ab, z.N)).ToList(), 2 | 8, 1, 1); k.Vao(fig[0].Vao); if (fig[0].T9 > 0) iris = TexNr(k, fig[0].T9);
+            figT.Clear(); Teile(ber, 1 | 8, 0, 0);
+            if (kleid.Ecken > 0)
+            { // T-Shirt und Koerper aus der Stoffsimulation, gleiches Skelett
+                var q = kleid; (q.A, q.B) = (q.B, q.A); G.Schranke(q.A, ResourceStates.UnorderedAccess); G.Rechne(pHaut, 0, [(uint)q.A.Uav, (uint)q.V.Srv, (uint)knP.Srv, (uint)q.Ecken], (q.Ecken + 63) / 64, 1); G.Schranke(q.A, ResourceStates.NonPixelShaderResource); G.Schranke(q.B, ResourceStates.NonPixelShaderResource); var al = q.Neu ? q.A : q.B; q.Neu = false; q.Blas ??= new BlasG { Weich = true, Netz = NetzNeu([0, 0, 0, 0, 0, 0, 0, 0]) }; NetzSetze(q.Blas.Netz, [(uint)q.A.Srv, (uint)q.I.Srv, 0, 2, (uint)al.Srv, 0, (uint)q.V.Srv, 0]); weich.Add((q.Blas, [Gpu.Dreiecke(q.A.Ort, 40, q.Ecken, q.I.Ort, q.Zahl)])); figT.Add((q.Blas, 1 | 8, new Vector4(fig[0].Tracht, fig[0].Nass, 0, 0), 900));
+            } Teile(figD.Select(z => (z.Ab, z.N)).ToList(), 2 | 8, 1, 1); k.Vao(fig[0].Vao); if (fig[0].T9 > 0) iris = TexNr(k, fig[0].T9);
         } else figT.Clear();
         var boot = new List<(BlasG, Matrix4x4, byte, Zug)>();
         foreach (var z in k.Zuege)
@@ -99,6 +103,12 @@ public unsafe sealed class Bildner : IDisposable
         var inst = G.Fluechtig<RaytracingInstanceDescription>(CollectionsMarshal.AsSpan(liste), 16); var te = new BuildRaytracingAccelerationStructureInputs { Type = RaytracingAccelerationStructureType.TopLevel, Layout = ElementsLayout.Array, DescriptorsCount = (uint)liste.Count, InstanceDescriptions = inst, Flags = RaytracingAccelerationStructureBuildFlags.PreferFastTrace }; if (tlas == null) { var (n, _, _) = G.Mass(new BuildRaytracingAccelerationStructureInputs { Type = RaytracingAccelerationStructureType.TopLevel, Layout = ElementsLayout.Array, DescriptorsCount = 8192, Flags = te.Flags }); tlas = G.Puffer(n, true, ResourceStates.RaytracingAccelerationStructure, false); tlasSrv = G.SrvTlas(tlas); }
         G.Baue(te, tlas, G.Kratz(G.Mass(te).kratz)); L.ResourceBarrierUnorderedAccessView(null);
     }
+    sealed class KleidNetz { public Puf V, I, A, B; public int Ecken, Zahl; public bool Neu = true; public BlasG Blas; } KleidNetz kleid;
+    public void Kleid(Kern k)
+    {
+        kleid = new(); var f = Path.Combine(AtterseeReal.Land.Wo("daten"), "kleid.bin"); if (!File.Exists(f)) return; var d = File.ReadAllBytes(f); int n = BitConverter.ToInt32(d, 0), m = BitConverter.ToInt32(d, 4); int[] st = [k.Stoffnamen.IndexOf("e:haut"), k.Stoffnamen.IndexOf("e:hemd_weiss"), k.Stoffnamen.IndexOf("e:haar_m")]; if (st[0] < 0 || st[1] < 0) return;
+        for (int i = 0; i < n; i++) { int o = 16 + i * 40 + 18; BitConverter.TryWriteBytes(d.AsSpan(o, 2), (ushort)Math.Max(0, st[BitConverter.ToUInt16(d, o)])); } kleid.V = G.Fest<byte>(d.AsSpan(16, n * 40)); kleid.I = G.Fest<byte>(d.AsSpan(16 + n * 40, m * 4)); kleid.A = G.Puffer(n * 40, true); kleid.B = G.Puffer(n * 40, true); kleid.Ecken = n; kleid.Zahl = m;
+    }
     bool hautNeu; int iris; readonly List<(BlasG, byte, Vector4, int)> figT = new(); Vector3 C; int instTexNr; int instTex(Kern k) { if (instTexNr == 0) for (int i = 1; i < 400; i++) { try { if (k.Tex(i)?.F != null && k.Tex(i).B == 5) { instTexNr = i; break; } } catch { break; } } return instTexNr; }
 
     static readonly float[,] LUFT = { { 5.802e-3f, 13.558e-3f, 33.1e-3f }, { .650e-3f, 1.881e-3f, .085e-3f } };
@@ -117,7 +127,7 @@ public unsafe sealed class Bildner : IDisposable
         uint[] r = new uint[8 * 64]; int i = 0; void F(params float[] a) { foreach (var x in a) r[i++] = U(x); } void Mx(Matrix4x4 m) => F(m.M11, m.M12, m.M13, m.M14, m.M21, m.M22, m.M23, m.M24, m.M31, m.M32, m.M33, m.M34, m.M41, m.M42, m.M43, m.M44); void Z(params int[] a) { foreach (var x in a) r[i++] = (uint)x; }
         Mx(VP); Mx(vpAlt); Mx(V); F(C.X, C.Y, C.Z, zeit); var d = C - cAlt; F(d.X, d.Y, d.Z, dt); F(sonne.X, sonne.Y, sonne.Z, wolke); F(E.X, E.Y, E.Z, wind); F(sh); F(B, H, jx, jy); F(tx, ty, 2 * ty / H, 0); r[i - 1] = (uint)bildNr; float[] lk = [61, 11.3f, 2.37f]; for (int c = 0; c < 3; c++) F((float)Frac(C.X / (double)lk[c]), (float)Frac(C.Z / (double)lk[c]), 1 / lk[c], amp); F(k.Wellen.AsSpan(0, 96).ToArray());
         F((float)k.Wellen[96], k.Wellen[97], k.Wellen[98], k.Bug.Da ? 1 : 0); F(S[96], S[97], S[98], S[99]); F(0, 0, 0, 3.05f); float nacht = Math.Clamp((-sonne.Y - .03f) / .15f, 0, 1); F(regen, nacht, neu ? Math.Clamp(MathF.Pow(2, -messung) * .2f, .02f, 60) : bel, C.Y < 0 ? 1 : 0); int bi = i - 2;
-        Z(tlasSrv, Land?.TlasSrv ?? 0, instP.Srv, Land?.Stuecke.Srv ?? 0, netzP.Srv, stoffP.Srv, himmel.Srv, wAus.Srv, bug.Srv, schaumA.Srv, rausch3.Srv, rauschF.Srv, leer.Srv, iris == 0 ? leer.Srv : iris, 0, wolkS.Srv, detail.Srv, Land?.Ortho ?? 0, Land?.Ufer ?? 0, Land?.UferT ?? 0, 0, 0, 0, 0); F(mie, 1200, 0, 0); var mond = Vector3.Normalize(new(.45f, .38f, .62f)); F(mond.X, mond.Y, mond.Z, nacht * .05f); Z(Land?.Hoehe ?? 0, Land?.Klasse ?? 0, Land?.Fein ?? 0, 0); F(0, 0, 0, 0);
+        Z(tlasSrv, Land?.TlasSrv ?? 0, instP.Srv, Land?.Stuecke.Srv ?? 0, netzP.Srv, stoffP.Srv, himmel.Srv, wAus.Srv, bug.Srv, schaumA.Srv, rausch3.Srv, rauschF.Srv, leer.Srv, iris == 0 ? leer.Srv : iris, 0, wolkS.Srv, detail.Srv, Land?.Ortho ?? 0, Land?.Ufer ?? 0, Land?.UferT ?? 0, 0, spurT.Srv, 0, 0); F(mie, 1200, 0, 0); var mond = Vector3.Normalize(new(.45f, .38f, .62f)); F(mond.X, mond.Y, mond.Z, nacht * .05f); Z(Land?.Hoehe ?? 0, Land?.Klasse ?? 0, Land?.Fein ?? 0, 0); var sp = SpurFenster(k); F(sp.X, sp.Y, sp.Z, sp.W);
         bel = Math.Clamp(MathF.Pow(2, -messung) * .2f, .02f, 60); r[bi] = U(bel); if (r.Length < i) throw new Exception("Rahmen"); ulong rk = G.Fluechtig<uint>(r.AsSpan(0, i), 256);
         // Himmel
         float el = sonne.Y; bool alles = !himmelDa || Math.Abs(el - sEl) > .03f || Math.Abs(wolke - sWolke) > .08f || neu;
@@ -126,16 +136,16 @@ public unsafe sealed class Bildner : IDisposable
         for (int lauf = 0; lauf < (alles ? 2 : 1); lauf++) { int ze = alles ? HH : ST; if (alles) himmelZeile = 0; G.Schreiben(himmelNeu); G.Rechne(pKarte, rk, [(uint)himmelNeu.U, (uint)lut.Srv, (uint)mehr.Srv, 0, (uint)himmelZeile, U(HB), U(HH)], HB / 8, ze / 8); himmelZeile += ze;
             if (himmelZeile >= HH) { himmelZeile = 0; sEl = el; sWolke = wolke; himmelDa = true; G.Schranke(himmelNeu, ResourceStates.CopySource); G.Schranke(himmel, ResourceStates.CopyDest); L.CopyTextureRegion(new TextureCopyLocation(himmel.R, 0), 0, 0, 0, new TextureCopyLocation(himmelNeu.R, 0)); MipKette(himmel, rk); }
             G.Schranke(himmel, ResourceStates.NonPixelShaderResource); G.Schranke(shP, ResourceStates.UnorderedAccess); G.Rechne(pKugel, rk, [(uint)shP.Uav], 1, 1); G.Schranke(shP, ResourceStates.UnorderedAccess); }
-        G.Marke("Himmel"); Wellen(k, rk, dt); G.Marke("Wellen");
+        G.Marke("Himmel"); Spur(k, rk, sp); Wellen(k, rk, dt); G.Marke("Wellen");
         // Pfade
-        G.Schreiben(farbe, albD, albS, norm, tiefe, bew, weite); G.Rechne(pPfad, rk, [(uint)farbe.U, (uint)albD.U, (uint)albS.U, (uint)norm.U, (uint)tiefe.U, (uint)bew.U, (uint)weite.U, 0], (B + 7) / 8, (H + 7) / 8); G.Lesen(farbe, albD, albS, norm, tiefe, bew, weite); G.Marke("Pfade");
+        G.Schreiben(farbe, albD, albS, norm, tiefe, bew, weite); G.Rechne(pPfad, rk, [(uint)farbe.U, (uint)albD.U, (uint)albS.U, (uint)norm.U, (uint)tiefe.U, (uint)bew.U, (uint)weite.U, (uint)Proben], (B + 7) / 8, (H + 7) / 8); G.Lesen(farbe, albD, albS, norm, tiefe, bew, weite); G.Marke("Pfade");
         if (RR)
         {
             G.Schreiben(aus); N.Setze("Color", farbe.R); N.Setze("Output", aus.R); N.Setze("Depth", tiefe.R); N.Setze("MotionVectors", bew.R); N.Setze("DLSS.Input.DiffuseAlbedo", albD.R); N.Setze("DLSS.Input.SpecularAlbedo", albS.R); N.Setze("GBuffer.Normals", norm.R); N.Setze("GBuffer.Roughness", norm.R); N.Setze("DLSSD.SpecularHitDistance", weite.R);
             N.Setze("Jitter.Offset.X", -jx); N.Setze("Jitter.Offset.Y", -jy); N.Setze("Reset", neu ? 1 : 0); N.Setze("MV.Scale.X", 1f); N.Setze("MV.Scale.Y", 1f); N.SetzeU("DLSS.Render.Subrect.Dimensions.Width", (uint)B); N.SetzeU("DLSS.Render.Subrect.Dimensions.Height", (uint)H); N.Setze("DLSS.Pre.Exposure", 1f); N.Setze("DLSS.Exposure.Scale", 1f); N.Setze("FrameTimeDeltaInMsec", dt * 1000);
             var w2v = Matrix4x4.Transpose(V); var v2c = Matrix4x4.Transpose(P); mw = w2v; mp = v2c; fixed (Matrix4x4* a = &mw, b = &mp) { N.SetzeP("WorldToViewMatrix", a); N.SetzeP("ViewToClipMatrix", b); if (!N.Rechne(L)) { Meldung = N.Fehler; } } G.Setze(); G.Lesen(aus);
         }
-        G.Marke("Entrauschen"); Schluss(rk); G.Marke("Kamera");
+        G.Marke("Entrauschen"); Effekte(k, rk); Schluss(rk); G.Marke("Kamera");
         G.Schranke(shP, ResourceStates.CopySource); L.CopyBufferRegion(rueck[G.I].R, 0, shP.R, 0, 144); L.CopyBufferRegion(rueck[G.I].R, 144, messP.R, 0, 4); cAlt = C; vpAlt = VP; neu = false;
     }
     Matrix4x4 mw, mp; float bel = 1; static double Frac(double x) => x - Math.Floor(x); static float Halton(int i, int b) { float f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i /= b; } return r; }

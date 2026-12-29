@@ -51,7 +51,7 @@ public sealed class Baum
     }
     void Nadel(float H, float R, Func<float, float> form, float abst, int n, float haeng, float spitz, float luecke, float z0, float nl, float dicht, float unreg)
     {
-        float z = z0 * H; var S = new Vector3[12]; var Sr = new float[12]; for (int i = 0; i < 12; i++) { float u = i / 11f; S[i] = new(0, 0, u * H); Sr[i] = H * .013f * (1 - u) + .01f + (i == 0 ? H * .006f : 0); } aeste.Add((S, Sr)); if (stufe == 2) { abst *= 2.2f; n = n * 3 / 4; } else if (stufe == 1) abst *= 1.3f;
+        float z = z0 * H; var S = new Vector3[12]; var Sr = new float[12]; for (int i = 0; i < 12; i++) { float u = i / 11f; S[i] = new(0, 0, u * H); Sr[i] = H * .013f * (1 - u) + .01f + (i == 0 ? H * .006f : 0); } aeste.Add((S, Sr)); if (stufe == 2) { abst *= 1.45f; n = n * 3 / 4; } else if (stufe == 1) abst *= 1.3f;
         while (z < H * .985f)
         {
             float t = z / H, L0 = R * form(t), w0 = r.U(0, 6.28f); int k = Math.Max(4, (int)(n * (1 - t * .45f))); for (int i = 0; i < k; i++)
@@ -67,7 +67,7 @@ public sealed class Baum
     static readonly float[] ZIEL = [200, 240, 200, 90, 130, 210, 120, 1, 1, 1, 1, 170, 170, 110, 200, 75], BASIS = [795, 1596, 922, 298, 284, 557, 397, 1, 1, 1, 1, 880, 1044, 496, 999, 296];
     public Baum(int art, int spielart, int stufe)
     {
-        this.stufe = stufe; fein = stufe; r = new Wuerfel(art * 131 + spielart * 7919 + 17); (viel, gross) = (ZIEL[art] / BASIS[art] * (stufe == 0 ? 1 : stufe == 1 ? .20f : .040f), stufe == 0 ? .64f : stufe == 1 ? 1.38f : 3.3f); const float PI = MathF.PI; float P(float a, float b) => MathF.Pow(MathF.Max(a, 0), b); bool nadelig = art is >= 7 and <= 10; if (nadelig) (viel, gross) = stufe == 0 ? (2.6f, .60f) : stufe == 1 ? (.55f, 1.25f) : (.085f, 2.9f);
+        this.stufe = stufe; fein = stufe; r = new Wuerfel(art * 131 + spielart * 7919 + 17); (viel, gross) = (ZIEL[art] / BASIS[art] * (stufe == 0 ? 1 : stufe == 1 ? .20f : .040f), stufe == 0 ? .64f : stufe == 1 ? 1.38f : 3.3f); const float PI = MathF.PI; float P(float a, float b) => MathF.Pow(MathF.Max(a, 0), b); bool nadelig = art is >= 7 and <= 10; if (nadelig) (viel, gross) = stufe == 0 ? (2.6f, .60f) : stufe == 1 ? (.55f, 1.25f) : (.075f, 3.1f);
         float vs = 1 + (spielart - 1) * .07f; Vector3 _ = default;
         switch (art)
         {
@@ -78,9 +78,9 @@ public sealed class Baum
             case 4: { float f(float t, float w) => 4.1f * vs * P(Sin(PI * (t * .80f + .14f)), .8f) * (1 + .15f * Sin(w * 3 + t * 6 + spielart)); Krone(f, 19, 4.2f, 66, 1.15f, 900, .17f, stamm: .013f, innen: .2f, steil: 1.2f, flach: .9f); Straehnen(900, f, 18.5f, 4, 2, .17f); break; }
             case 5: { float f(float t, float w) => 7.2f * vs * P(Sin(PI * (t * .62f + .30f)), .6f) * (1 + .10f * Sin(w * 3 + spielart)); Krone(f, 14, 5, 60, 1.5f, 700, .22f, stamm: .034f, innen: .4f); Straehnen(2300, f, 13.6f, 4.5f, 7.5f, .26f); break; }
             case 6: Krone((t, w) => 2.2f * vs * P(Sin(PI * (t * .86f + .10f)), .55f) * (1 + .12f * Sin(w * 3 + t * 9 + spielart)), 24, 1.6f, 105, 1.1f, 1150, .20f, stamm: .013f, innen: .3f, steil: 2.2f, flach: 1.5f); break;
-            case 7: Nadel(26, 4.1f * vs, t => P(1 - t, .86f) * (1 + .09f * Sin(t * 37 + spielart) + .07f * Sin(t * 17 + 1)) + .02f, .74f, 9, .42f, .30f, .10f, .05f, .40f, .62f, .2f); break;
-            case 8: Nadel(22, 3.3f * vs, t => P(1 - t, .93f) * (1 + .14f * Sin(t * 31 + spielart) + .10f * Sin(t * 13)) + .02f, .72f, 8, .55f, .34f, .16f, .05f, .42f, .55f, .24f); break;
-            case 9: Nadel(24, 3.0f * vs, t => P(1 - P(t, 1.5f), .9f) * .95f + .03f, .78f, 8, .20f, .12f, .22f, .16f, .38f, .60f, .26f); break;
+            case 7: Nadel(26, 5.0f * vs, t => P(1 - t, .86f) * (1 + .09f * Sin(t * 37 + spielart) + .07f * Sin(t * 17 + 1)) + .02f, .74f, 9, .42f, .30f, .10f, .05f, .40f, .62f, .2f); break;
+            case 8: Nadel(22, 4.1f * vs, t => P(1 - t, .93f) * (1 + .14f * Sin(t * 31 + spielart) + .10f * Sin(t * 13)) + .02f, .72f, 8, .55f, .34f, .16f, .05f, .42f, .55f, .24f); break;
+            case 9: Nadel(24, 3.8f * vs, t => P(1 - P(t, 1.5f), .9f) * .95f + .03f, .78f, 8, .20f, .12f, .22f, .16f, .38f, .60f, .26f); break;
             case 10: Nadel(15, 5.2f * vs, t => P(1 - t, .66f) * (1 + .16f * Sin(t * 26 + spielart)) + .05f, .70f, 10, .10f, -.16f, .08f, .05f, .28f, 1.3f, .2f); break;
             case 11: Krone((t, w) => 2.7f * vs * P(1 - t, .62f) * (1 - .25f * MathF.Max(0, .2f - t) * 5) * (1 + .06f * Sin(w * 4 + t * 9)), 11.5f, .25f, 165, .85f, 2700, .17f, stamm: .012f, innen: .72f, steil: 1.6f, flach: 1.35f, zweig: .2f, hoch: .6f); break;
             case 12: Krone((t, w) => 4.9f * vs * P(Sin(PI * (t * .66f + .30f)), .7f) * (1 + .14f * Sin(w * 3 + t * 4 + spielart)), 8.5f, .5f, 120, 1.25f, 1900, .16f, stamm: .02f, innen: .6f, zweig: .4f, hoch: .5f); break;

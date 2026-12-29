@@ -29,7 +29,7 @@ public unsafe sealed class Gpu : IDisposable
         F = DXGI.CreateDXGIFactory2<IDXGIFactory6>(false); F.EnumAdapterByGpuPreference(0, GpuPreference.HighPerformance, out IDXGIAdapter1 ad); Name = ad.Description1.Description;
         D = D3D12.D3D12CreateDevice<ID3D12Device5>(ad, FeatureLevel.Level_12_1);
         if (D.CheckFeatureSupport<FeatureDataD3D12Options5>(Vortice.Direct3D12.Feature.Options5).RaytracingTier < RaytracingTier.Tier1_1) throw new Exception("Diese Grafikkarte kann kein Raytracing (DXR 1.1). Nötig ist eine GeForce RTX oder vergleichbar.");
-        Q = D.CreateCommandQueue<ID3D12CommandQueue>(new CommandQueueDescription(CommandListType.Direct)); fence = D.CreateFence<ID3D12Fence>(0);
+        Q = D.CreateCommandQueue<ID3D12CommandQueue>(new CommandQueueDescription(CommandListType.Direct, CommandQueuePriority.High)); fence = D.CreateFence<ID3D12Fence>(0);
         for (int i = 0; i < Bilder; i++) al[i] = D.CreateCommandAllocator<ID3D12CommandAllocator>(CommandListType.Direct);
         L = D.CreateCommandList<ID3D12GraphicsCommandList4>(0, CommandListType.Direct, al[0], null); L.Close();
         Heap = D.CreateDescriptorHeap<ID3D12DescriptorHeap>(new DescriptorHeapDescription(DescriptorHeapType.ConstantBufferViewShaderResourceViewUnorderedAccessView, 60000, DescriptorHeapFlags.ShaderVisible)); schritt = (int)D.GetDescriptorHandleIncrementSize(DescriptorHeapType.ConstantBufferViewShaderResourceViewUnorderedAccessView);
@@ -82,10 +82,10 @@ public unsafe sealed class Gpu : IDisposable
         return p;
     }
     // ---------- Bilder
-    public Bild Textur(int b, int h, Format f, bool uav = false, int mips = 1, int t = 1, bool feld = false, Format sicht = Format.Unknown, bool wuerfel = false)
+    public Bild Textur(int b, int h, Format f, bool uav = false, int mips = 1, int t = 1, bool feld = false, Format sicht = Format.Unknown, bool wuerfel = false, bool malen = false)
     {
         if (mips == 0) mips = 1 + (int)Math.Log2(Math.Max(b, h)); var x = new Bild { B = b, H = h, T = t, Mips = mips, F = f, Z = ResourceStates.Common }; if (sicht == Format.Unknown) sicht = f; bool d3 = t > 1 && !feld;
-        var de = d3 ? ResourceDescription.Texture3D(f, (uint)b, (uint)h, (ushort)t, (ushort)mips, uav ? ResourceFlags.AllowUnorderedAccess : 0) : ResourceDescription.Texture2D(f, (uint)b, (uint)h, (ushort)t, (ushort)mips, 1, 0, uav ? ResourceFlags.AllowUnorderedAccess : 0);
+        var de = d3 ? ResourceDescription.Texture3D(f, (uint)b, (uint)h, (ushort)t, (ushort)mips, uav ? ResourceFlags.AllowUnorderedAccess : 0) : ResourceDescription.Texture2D(f, (uint)b, (uint)h, (ushort)t, (ushort)mips, 1, 0, (uav ? ResourceFlags.AllowUnorderedAccess : 0) | (malen ? ResourceFlags.AllowRenderTarget : 0));
         x.R = D.CreateCommittedResource<ID3D12Resource>(new HeapProperties(HeapType.Default), HeapFlags.None, de, ResourceStates.Common); x.Srv = Neu(); var sd = new ShaderResourceViewDescription { Format = sicht, Shader4ComponentMapping = ShaderComponentMapping.Default };
         if (d3) { sd.ViewDimension = Vortice.Direct3D12.ShaderResourceViewDimension.Texture3D; sd.Texture3D.MipLevels = (uint)mips; } else if (feld) { sd.ViewDimension = Vortice.Direct3D12.ShaderResourceViewDimension.Texture2DArray; sd.Texture2DArray.MipLevels = (uint)mips; sd.Texture2DArray.ArraySize = (uint)t; } else { sd.ViewDimension = Vortice.Direct3D12.ShaderResourceViewDimension.Texture2D; sd.Texture2D.MipLevels = (uint)mips; }
         D.CreateShaderResourceView(x.R, sd, Cpu(x.Srv));
@@ -113,17 +113,25 @@ public unsafe sealed class Gpu : IDisposable
     public void Schreiben(params Bild[] x) { foreach (var b in x) Schranke(b, ResourceStates.UnorderedAccess); }
     // ---------- Shader
     static readonly string Ord = Path.Combine(AppContext.BaseDirectory, "shader"), Lager = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AtterseeReal", "shader");
-    public ID3D12PipelineState Rechner(string datei, string einstieg = "main", params string[] def)
+    public ID3D12PipelineState Rechner(string datei, string einstieg = "main", params string[] def) => D.CreateComputePipelineState<ID3D12PipelineState>(new ComputePipelineStateDescription { RootSignature = Wurzel, ComputeShader = Code("cs_6_8", datei, einstieg, def) });
+    /// <summary>Zeichenschritt ueber dem fertigen Bild; Farben sind schon mit der Deckkraft malgenommen</summary>
+    public ID3D12PipelineState Maler(string datei, string name, Format ziel)
     {
-        var alles = new StringBuilder((Environment.GetEnvironmentVariable("AR_O") ?? "") + einstieg + string.Join(";", def)); foreach (var f in Directory.GetFiles(Ord, "*.hlsl*").Order()) if (f.EndsWith(".hlsli") || Path.GetFileName(f) == datei) alles.Append(File.ReadAllText(f));
+        var b = new BlendDescription(Blend.One, Blend.InverseSourceAlpha); return D.CreateGraphicsPipelineState<ID3D12PipelineState>(new GraphicsPipelineStateDescription { RootSignature = Wurzel, VertexShader = Code("vs_6_8", datei, name + "V"), PixelShader = Code("ps_6_8", datei, name + "P"), BlendState = b, SampleMask = uint.MaxValue, RasterizerState = RasterizerDescription.CullNone, DepthStencilState = DepthStencilDescription.None, PrimitiveTopologyType = PrimitiveTopologyType.Triangle, RenderTargetFormats = [ziel], SampleDescription = SampleDescription.Default });
+    }
+    ID3D12DescriptorHeap malH; public CpuDescriptorHandle MalPlatz => malH.GetCPUDescriptorHandleForHeapStart(); public uint MalSchritt => D.GetDescriptorHandleIncrementSize(DescriptorHeapType.RenderTargetView); public void Male(Bild ziel, int platz) { malH ??= D.CreateDescriptorHeap<ID3D12DescriptorHeap>(new DescriptorHeapDescription(DescriptorHeapType.RenderTargetView, 8)); var h = new CpuDescriptorHandle(malH.GetCPUDescriptorHandleForHeapStart(), platz, D.GetDescriptorHandleIncrementSize(DescriptorHeapType.RenderTargetView)); D.CreateRenderTargetView(ziel.R, null, h); Schranke(ziel, ResourceStates.RenderTarget); L.OMSetRenderTargets(h, null); L.RSSetViewport(0, 0, ziel.B, ziel.H, 0, 1); L.RSSetScissorRect(ziel.B, ziel.H); L.IASetPrimitiveTopology(PrimitiveTopology.TriangleList); L.SetGraphicsRootSignature(Wurzel); }
+    public void Zeichne(ID3D12PipelineState p, ulong rahmen, ReadOnlySpan<uint> k, int ecken, int stueck = 1) { L.SetPipelineState(p); L.SetGraphicsRootConstantBufferView(1, rahmen); fixed (uint* q = k) L.SetGraphicsRoot32BitConstants(0, (uint)k.Length, q, 0); L.DrawInstanced((uint)ecken, (uint)stueck, 0, 0); }
+    byte[] Code(string profil, string datei, string einstieg, params string[] def)
+    {
+        var alles = new StringBuilder((Environment.GetEnvironmentVariable("AR_O") ?? "") + (profil[0] == 'c' ? "" : profil) + einstieg + string.Join(";", def)); foreach (var f in Directory.GetFiles(Ord, "*.hlsl*").Order()) if (f.EndsWith(".hlsli") || Path.GetFileName(f) == datei) alles.Append(File.ReadAllText(f));
         var k = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(alles.ToString())))[..24]; Directory.CreateDirectory(Lager); var ziel = Path.Combine(Lager, k + ".cso"); byte[] c;
         if (File.Exists(ziel)) c = File.ReadAllBytes(ziel);
         else
         {
-            var a = new List<string> { "-E", einstieg, "-T", "cs_6_8", Environment.GetEnvironmentVariable("AR_O") ?? "-O3", "-I", Ord, "-HV", "2021", "-enable-16bit-types", "-all-resources-bound", "-Wno-ambig-lit-shift" }; foreach (var d in def) { a.Add("-D"); a.Add(d); }
+            var a = new List<string> { "-E", einstieg, "-T", profil, Environment.GetEnvironmentVariable("AR_O") ?? "-O3", "-I", Ord, "-HV", "2021", "-enable-16bit-types", "-all-resources-bound", "-Wno-ambig-lit-shift" }; foreach (var d in def) { a.Add("-D"); a.Add(d); }
             using var inc = new Inc(); using var r = DxcCompiler.Compile(File.ReadAllText(Path.Combine(Ord, datei)), a.ToArray(), inc); var f = r.GetErrors(); if (r.GetStatus().Failure) throw new Exception(datei + ":\n" + f); c = r.GetOutput(DxcOutKind.Object).AsBytes(); File.WriteAllBytes(ziel, c);
         }
-        return D.CreateComputePipelineState<ID3D12PipelineState>(new ComputePipelineStateDescription { RootSignature = Wurzel, ComputeShader = c });
+        return c;
     }
     sealed class Inc : SharpGen.Runtime.CallbackBase, IDxcIncludeHandler { public SharpGen.Runtime.Result LoadSource(string f, out IDxcBlob b) { var q = File.ReadAllBytes(Path.Combine(Ord, Path.GetFileName(f))); fixed (byte* p = q) b = DxcCompiler.Utils.CreateBlob((nint)p, (uint)q.Length, 65001); return SharpGen.Runtime.Result.Ok; } }
     public void Rechne(ID3D12PipelineState p, ulong rahmen, ReadOnlySpan<uint> k, int x, int y, int z = 1) { L.SetPipelineState(p); if (rahmen != 0) L.SetComputeRootConstantBufferView(1, rahmen); fixed (uint* q = k) if (k.Length > 0) L.SetComputeRoot32BitConstants(0, (uint)k.Length, q, 0); L.Dispatch((uint)x, (uint)y, (uint)z); }

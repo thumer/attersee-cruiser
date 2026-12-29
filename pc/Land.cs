@@ -7,12 +7,12 @@ using Vortice.Direct3D12;
 using Vortice.DXGI;
 namespace AtterseeReal;
 
-public unsafe sealed class Land
+public unsafe sealed partial class Land
 {
     public int TlasSrv, Ortho, Ufer, UferT, Hoehe, Klasse, Fein; public Puf Stuecke;
     readonly Gpu G; readonly string A = Wo("app", "data"), D = Wo("daten"); readonly List<uint[]> netze = new(); int netz0; readonly List<RaytracingInstanceDescription> liste = new(); readonly List<uint> stueck = new(); public long Speicher; public int Zahl => liste.Count;
     public const int B = 2600, H = 2800, K = 128; float[] grob; readonly int[] fi = new int[K * K]; float[] fh; int nf; byte[] krone; Puf ibQ;
-    static string Wo(params string[] t) { var o = AppContext.BaseDirectory; for (int i = 0; i < 8 && o != null; i++, o = Path.GetDirectoryName(o)) { var p = Path.Combine(new[] { o }.Concat(t).ToArray()); if (Directory.Exists(p)) return p; if (t[0] == "daten" && Directory.Exists(p = Path.Combine(o, "pc", "daten"))) return p; } throw new Exception("Ordner fehlt: " + string.Join("/", t)); }
+    internal static string Wo(params string[] t) { var o = AppContext.BaseDirectory; for (int i = 0; i < 8 && o != null; i++, o = Path.GetDirectoryName(o)) { var p = Path.Combine(new[] { o }.Concat(t).ToArray()); if (Directory.Exists(p)) return p; if (t[0] == "daten" && Directory.Exists(p = Path.Combine(o, "pc", "daten"))) return p; } throw new Exception("Ordner fehlt: " + string.Join("/", t)); }
     public static (byte[] d, int b, int h) Bild(string f) { using var b0 = SKBitmap.Decode(f) ?? throw new Exception("Bild fehlt: " + f); var inf = new SKImageInfo(b0.Width, b0.Height, SKColorType.Rgba8888, SKAlphaType.Unpremul); if (b0.ColorType == SKColorType.Rgba8888) return (b0.Bytes, b0.Width, b0.Height); using var b1 = new SKBitmap(inf); if (b0.ColorType == SKColorType.Bgra8888) { var q = b0.Bytes; for (int i = 0; i < q.Length; i += 4) (q[i], q[i + 2]) = (q[i + 2], q[i]); return (q, b0.Width, b0.Height); } b0.CopyTo(b1, SKColorType.Rgba8888); return (b1.Bytes, b1.Width, b1.Height); }
     public float Grob(float x, float z) { float u = Math.Clamp((x + 13000) / 10 - .5f, 0, B - 1.001f), v = Math.Clamp((z + 14000) / 10 - .5f, 0, H - 1.001f); int i = (int)u, j = (int)v; float a = u - i, b = v - j; int q = j * B + i; return (grob[q] * (1 - a) + grob[q + 1] * a) * (1 - b) + (grob[q + B] * (1 - a) + grob[q + B + 1] * a) * b; }
     int Kachel(float x, float z) { float u = (x + 13000) / 256, v = (z + 14000) / 256; return u < 0 || v < 0 || u >= K || v >= K ? -1 : fi[(int)v * K + (int)u]; }
@@ -21,7 +21,7 @@ public unsafe sealed class Land
     public Land(Gpu g, Bildner bild)
     {
         G = g; var uhr = System.Diagnostics.Stopwatch.StartNew(); void Zeit(string n) { Console.WriteLine($"  {n,-12} {uhr.Elapsed.TotalSeconds,5:0.0} s"); } netz0 = Bildner.NETZ_FEST;
-        Lies(); Zeit("Daten"); Bilder(bild); Zeit("Bilder"); Gelaende(); Zeit("Gelände"); Baeume(); Zeit("Bäume");
+        Lies(); Zeit("Daten"); Bilder(bild); Zeit("Bilder"); Gelaende(); Zeit("Gelände"); Baeume(); Zeit("Bäume"); Haeuser(); Zeit("Häuser"); Uferzone(); Zeit("Ufer"); uferD = null;
         Fertig(bild); Zeit("Struktur"); Console.WriteLine($"  Landschaft: {liste.Count:n0} Teile, {netze.Count} Netze, {Speicher / 1048576} MB");
     }
     void Lies()
@@ -38,7 +38,7 @@ public unsafe sealed class Land
         (byte[] d, int b, int h) or = default; var de = new byte[16][]; (byte[] d, int b, int h)[] uf = null; string[] ul = null;
         Parallel.Invoke(() => or = Bild(Path.Combine(A, "ortho_8k.jpg")), () => Parallel.For(0, 16, i => { var c = Bild(Path.Combine(D, $"detail_{i:00}.webp")).d; var h = Bild(Path.Combine(D, $"detail_{i:00}h.webp")).d; for (int q = 0; q < c.Length; q += 4) c[q + 3] = h[q]; de[i] = c; }), () => { ul = JsonSerializer.Deserialize<string[]>(File.ReadAllText(Path.Combine(A, "ufer", "liste.json"))); uf = new (byte[], int, int)[ul.Length]; Parallel.For(0, ul.Length, i => uf[i] = Bild(Path.Combine(A, "ufer", ul[i] + ".webp"))); });
         Bild o = null; G.Jetzt(() => o = bild.Mips(or.b, or.h, or.d)); Ortho = o.Srv; var dt = G.Textur(1024, 1024, Format.R8G8B8A8_UNorm_SRgb, false, 0, 16, true); Feld(dt, de); bild.Detailtexturen(dt);
-        var ut = G.Textur(512, 512, Format.R8G8B8A8_UNorm_SRgb, false, 0, uf.Length, true); Feld(ut, uf.Select(x => x.d).ToArray()); Ufer = ut.Srv; var id = new byte[K * K * 2]; var ti = G.Textur(K, K, Format.R16_UNorm); for (int i = 0; i < ul.Length; i++) { var p = ul[i].Split('_'); BitConverter.TryWriteBytes(id.AsSpan((int.Parse(p[1]) * K + int.Parse(p[0])) * 2), (ushort)(i + 1)); } G.Jetzt(() => { G.LadeBild(ti, id, K * 2); G.Lesen(ti); }); UferT = ti.Srv;
+        var ut = G.Textur(512, 512, Format.R8G8B8A8_UNorm_SRgb, false, 0, uf.Length, true); Feld(ut, uf.Select(x => x.d).ToArray()); Ufer = ut.Srv; var id = new byte[K * K * 2]; var ti = G.Textur(K, K, Format.R16_UNorm); for (int i = 0; i < ul.Length; i++) { var p = ul[i].Split('_'); int o_ = int.Parse(p[1]) * K + int.Parse(p[0]); BitConverter.TryWriteBytes(id.AsSpan(o_ * 2), (ushort)(i + 1)); uferNr[o_] = i + 1; } uferD = uf; G.Jetzt(() => { G.LadeBild(ti, id, K * 2); G.Lesen(ti); }); UferT = ti.Srv;
         // Karte: Kronenhoehe (Waldboden), 10 m
         var kl = new byte[B * H]; for (int i = 0; i < kl.Length; i++) kl[i] = krone[i * 4 + 2]; var tk = G.Textur(B, H, Format.R8_UNorm); G.Jetzt(() => { G.LadeBild(tk, kl, B); G.Lesen(tk); }); Klasse = tk.Srv;
     }
@@ -54,7 +54,7 @@ public unsafe sealed class Land
     int Netz(Puf vb, Puf ib, int ab, int form, int art, uint a = 0, uint b = 0) { netze.Add([(uint)vb.Srv, ib == null ? 0 : (uint)ib.Srv, (uint)ab, (uint)form, 0, (uint)art, a, b]); return netz0 + netze.Count - 1; }
     void Stueck(int netz, Puf blas, Matrix4x4 m, byte maske, uint ton = 0xffffff, uint saat = 0) { liste.Add(new RaytracingInstanceDescription { Transform = new Vortice.Mathematics.Matrix3x4(m.M11, m.M12, m.M13, m.M14, m.M21, m.M22, m.M23, m.M24, m.M31, m.M32, m.M33, m.M34), InstanceID = new Vortice.UInt24((uint)liste.Count), InstanceMask = maske, Flags = RaytracingInstanceFlags.TriangleCullDisable, AccelerationStructure = blas.Ort }); stueck.Add((uint)netz); stueck.Add(ton); stueck.Add(saat); stueck.Add(0); }
     static Matrix4x4 Ort(float x, float y, float z) { var m = Matrix4x4.Identity; m.M14 = x; m.M24 = y; m.M34 = z; return m; }
-    Puf Bau(params RaytracingGeometryDescription[] g) { var b = G.BlasFest(g); Speicher += b.N; return b; }
+    Puf Bau_(params RaytracingGeometryDescription[] g) { var b = G.BlasFest(g); Speicher += b.N; return b; }
 
     // ---------- Gelaende: 256-m-Kacheln, am Ufer 2 m, sonst 10 m, weit weg 20 m; je 8 x 8 Kacheln ein Netz
     const int RAND = 8; int kx = 104, kz = 112; public bool[] nahe;
@@ -73,7 +73,7 @@ public unsafe sealed class Land
             }
             erg[r] = (V, I, ox, oz);
         });
-        long dr = 0; foreach (var (v, i, ox, oz) in erg) { if (i.Count == 0) continue; var vb = G.Fest<float>(CollectionsMarshal.AsSpan(v)); var ib = G.Fest<uint>(CollectionsMarshal.AsSpan(i)); Speicher += vb.N + ib.N; dr += i.Count / 3; Stueck(Netz(vb, ib, 0, 0, 1), Bau(Gpu.Dreiecke(vb.Ort, 20, v.Count / 5, ib.Ort, i.Count)), Ort(ox, 0, oz), 1); } Console.WriteLine($"  Gelände {dr / 1e6:0.0} Mio. Dreiecke");
+        long dr = 0; foreach (var (v, i, ox, oz) in erg) { if (i.Count == 0) continue; var vb = G.Fest<float>(CollectionsMarshal.AsSpan(v)); var ib = G.Fest<uint>(CollectionsMarshal.AsSpan(i)); Speicher += vb.N + ib.N; dr += i.Count / 3; Stueck(Netz(vb, ib, 0, 0, 1), Bau_(Gpu.Dreiecke(vb.Ort, 20, v.Count / 5, ib.Ort, i.Count)), Ort(ox, 0, oz), 1); } Console.WriteLine($"  Gelände {dr / 1e6:0.0} Mio. Dreiecke");
     }
 
     // ---------- Baeume
@@ -81,7 +81,7 @@ public unsafe sealed class Land
     void Baeume()
     {
         const int QN = 1 << 19; var q = new uint[QN * 6]; for (uint i = 0; i < QN; i++) { uint a = i * 4, o = i * 6; q[o] = a; q[o + 1] = a + 1; q[o + 2] = a + 2; q[o + 3] = a; q[o + 4] = a + 2; q[o + 5] = a + 3; } ibQ = G.Fest<uint>(q); var bau = new Baum[16 * 9]; Parallel.For(0, 144, i => bau[i] = new Baum(i / 9, i / 3 % 3, i % 3)); long bl = 0;
-        for (int i = 0; i < 144; i++) { var b = bau[i]; if (b.Laub.N / 4 > QN) throw new Exception($"Zu viele Blätter: {Baum.Arten[i / 9]}"); var v = G.Fest<byte>(b.Laub.Bytes()); var h = G.Fest<byte>(b.Holz.Bytes()); var hi = G.Fest<uint>(CollectionsMarshal.AsSpan(b.Holz.I)); Speicher += v.N + h.N + hi.N; bl += b.Laub.N / 4; int nr = Netz(v, ibQ, 0, 4, 2, (uint)(i / 9), (uint)(i % 3)); Netz(h, hi, 0, 4, 3, (uint)(i / 9), (uint)(i % 3)); bn[i / 9, i / 3 % 3, i % 3] = (nr, Bau(Gpu.Dreiecke(v.Ort, 16, b.Laub.N, ibQ.Ort, b.Laub.N / 4 * 6), Gpu.Dreiecke(h.Ort, 16, b.Holz.N, hi.Ort, b.Holz.I.Count)), b.Hoehe); bau[i] = null; }
+        for (int i = 0; i < 144; i++) { var b = bau[i]; if (b.Laub.N / 4 > QN) throw new Exception($"Zu viele Blätter: {Baum.Arten[i / 9]}"); var v = G.Fest<byte>(b.Laub.Bytes()); var h = G.Fest<byte>(b.Holz.Bytes()); var hi = G.Fest<uint>(CollectionsMarshal.AsSpan(b.Holz.I)); Speicher += v.N + h.N + hi.N; bl += b.Laub.N / 4; int nr = Netz(v, ibQ, 0, 4, 2, (uint)(i / 9), (uint)(i % 3)); Netz(h, hi, 0, 4, 3, (uint)(i / 9), (uint)(i % 3)); bn[i / 9, i / 3 % 3, i % 3] = (nr, Bau_(Gpu.Dreiecke(v.Ort, 16, b.Laub.N, ibQ.Ort, b.Laub.N / 4 * 6), Gpu.Dreiecke(h.Ort, 16, b.Holz.N, hi.Ort, b.Holz.I.Count)), b.Hoehe); bau[i] = null; }
         var T = MemoryMarshal.Cast<byte, float>(File.ReadAllBytes(Path.Combine(A, "trees.bin"))); var ar = File.ReadAllBytes(Path.Combine(A, "trees_art.bin")); int nah = 0; Console.WriteLine($"  {bl / 1e6:0.0} Mio. Blätter in 144 Vorlagen");
         void Baum_(float x, float z, float h, int art, int ton, uint s) { var r = new Wuerfel((int)s); int sp = r.G(3); float y = H_(x, z); if (y < -.4f) return; float u = Ufernaehe(x, z); int st = u < 170 ? 0 : u < 900 ? 1 : 2; var (nr, bl_, hv) = bn[art, sp, st]; h = Math.Clamp(h, 1.2f, 46); float sy = h / hv, sr = sy * r.U(.86f, 1.14f) * Math.Clamp(MathF.Pow(.9f / MathF.Max(sy, .2f), .22f), .8f, 1.25f), w = r.U(0, 6.2832f), c = MathF.Cos(w) * sr, si = MathF.Sin(w) * sr; var m = new Matrix4x4(c, 0, si, x, 0, sy, 0, y - .12f, -si, 0, c, z, 0, 0, 0, 1); Stueck(nr, bl_, m, 4, (uint)Math.Clamp(128 + ton * 22 + (int)(r.N() * 13), 60, 220) | (uint)Math.Clamp(128 + (int)(r.N() * 15), 80, 180) << 8, s); if (st == 0) nah++; }
         for (int i = 0; i < T.Length / 4; i++) Baum_(T[i * 4], -T[i * 4 + 1] * ZV, T[i * 4 + 3], ar[i] & 15, (ar[i] >> 4) - 1, (uint)i * 7 + 1);
