@@ -28,4 +28,18 @@ public unsafe sealed partial class Bildner
         foreach (var z in k.Zuege) if (z.Art == Art.Gischt && gischtP != null) G.Zeichne(mGischt, rk, K((uint)gischtP.Srv), 6, z.Stueck); else if (z.Art == Art.Teilchen && teilP != null) G.Zeichne(mTeil, rk, K((uint)teilP.Srv), 6, z.Stueck); else if (z.Art == Art.Saeule && z.D is { Length: 4 } o) G.Zeichne(mSaeule, rk, K(0, o), 28 * 6);
         G.Lesen(q, tiefe, wolkS);
     }
+
+    // ---------- Dellen nach Zusammenstoessen: verbogene Kopie der Bootsecken, neu gerechnet nur bei neuen Stoessen
+    sealed class Beule { public Puf V, K; public int Stand; public bool An; public float[] D = [], R = []; } readonly Dictionary<int, Beule> dellen = new(); readonly Dictionary<(int, int, int), (int ab, int n)> ecken = new();
+    void Dellen(Kern k)
+    {
+        foreach (var gr in k.Zuege.Where(z => z.Art == Art.Boot && k.Vao(z.Vao)?.A[0].Schritt == 20).GroupBy(z => k.Vao(z.Vao).A[0].B))
+        {
+            var mit = gr.FirstOrDefault(z => z.Anz > 0); dellen.TryGetValue(gr.Key, out var b); if (mit == null) { if (b != null && b.An) { b.An = false; b.Stand++; b.D = []; } continue; } if (b == null) dellen[gr.Key] = b = new Beule(); int m = Math.Min(mit.Anz, 14), nd = m * 4; if (b.An && b.D.AsSpan().SequenceEqual(mit.D.AsSpan(0, nd)) && b.R.AsSpan().SequenceEqual(mit.Dr.AsSpan(0, nd))) continue;
+            b.D = mit.D[..nd]; b.R = mit.Dr[..nd]; b.An = true; b.Stand++; var vs = k.Puffer(gr.Key); var q = Lager(vbs, gr.Key, vs, out _); if (b.V == null || b.V.N < vs.D.Length) { G.Weg(b.V); b.V = G.Puffer(vs.D.Length, true); } var zl = gr.Where(z => z.Anz > 0).ToList(); var kd = new float[14 * 8 + zl.Count * 16]; for (int i = 0; i < m; i++) { b.D.AsSpan(i * 4, 4).CopyTo(kd.AsSpan(i * 8)); b.R.AsSpan(i * 4, 4).CopyTo(kd.AsSpan(i * 8 + 4)); } for (int i = 0; i < zl.Count; i++) zl[i].Knoten.AsSpan(0, 16).CopyTo(kd.AsSpan(14 * 8 + i * 16)); if (b.K == null || b.K.N < kd.Length * 4) { G.Weg(b.K); b.K = G.Puffer(kd.Length * 4 + 4096); }
+            G.Schranke(b.K, ResourceStates.CopyDest); G.Lade(b.K, (ReadOnlySpan<float>)kd); G.Schranke(b.K, ResourceStates.NonPixelShaderResource); G.Schranke(q, ResourceStates.CopySource); G.Schranke(b.V, ResourceStates.CopyDest); G.L.CopyBufferRegion(b.V.R, 0, q.R, 0, (ulong)vs.D.Length); G.Schranke(q, ResourceStates.NonPixelShaderResource); G.Schranke(b.V, ResourceStates.UnorderedAccess);
+            for (int i = 0; i < zl.Count; i++) { var z = zl[i]; var key = (z.Vao, z.Ab, z.N); if (!ecken.TryGetValue(key, out var e)) { var ix = MemoryMarshal.Cast<byte, uint>(k.Puffer(k.Vao(z.Vao).Index).D).Slice(z.Ab, z.N); uint lo = uint.MaxValue, hi = 0; foreach (var x in ix) { lo = Math.Min(lo, x); hi = Math.Max(hi, x); } ecken[key] = e = ((int)lo, (int)(hi - lo + 1)); } G.Rechne(pDelle, 0, [(uint)b.V.Uav, (uint)q.Srv, (uint)b.K.Srv, (uint)e.n, (uint)e.ab, (uint)m, (uint)(14 * 32 + i * 64), 0], (e.n + 63) / 64, 1); }
+            G.Schranke(b.V, ResourceStates.NonPixelShaderResource);
+        }
+    }
 }

@@ -40,7 +40,7 @@ float dichte(float3 p, bool fein, out float ho)
 {
     float2 q = ((p+.5)/512)*32.768; q -= step(16.384, q)*32.768; q += uC.xz*1e-3-frac(uC.xz*1e-3/32.768+.5)*32.768+16.384; float2 w = ((p+.5)/512)*32.768; w = w+floor((uC.xz*1e-3-w)/32.768+.5)*32.768; float3 o = float3(w.x, 2, w.y); float s = 0; float3 d = uSonne/max(uSonne.y, .08); [loop] for (int i = 0; i < 16; i++) { float y = UN+(i+.5)*(OB-UN)/16, h; s += dichte(o+d*(y-2), false, h)*(OB-UN)/16*length(d); } setze(uK[0].x, p, lerp(.12, 1, exp(-s*9)));
 }
-float3 sonneBei(float h, float3 x) { return durch(h, dot(normalize(float3(0, RB+h, 0)+float3(x.x, 0, x.z)), uSonne)); }
+float3 sonneBei(float h, float3 x) { float mu = dot(normalize(float3(0, RB+h, 0)+float3(x.x, 0, x.z)), uSonne), tief = -sqrt(1-sq(RB/(RB+h))); return durch(h, max(mu, tief+.0015))*smoothstep(tief-.006, tief+.006, mu); } // unter dem Horizont liegt der Erdschatten
 [numthreads(8, 8, 1)] void karte(uint2 p : SV_DispatchThreadID)
 {
     p.y += uK[1].x; float2 g = asfloat(uK[1].yz), uv = (p+.5)/g; float3 d = karteD(uv); saat(p, uBildNr); float3 o = float3(0, RB+.47+.002, 0), S = uSonne; float c = dot(d, S); float3 E0 = 20*float3(1, .98, .94);
