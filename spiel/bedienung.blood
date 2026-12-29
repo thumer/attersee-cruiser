@@ -493,11 +493,26 @@ fn Spiel.kamera(mut s: Spiel, dt: f64) needs { G, W } {
         let n = klemm(s.k.nick, 0.015, 1.35)
         let z = if boot { v3(bx, s.b.y * (if s.b.luft > 0.0 { 0.85 } else { 1.0 }) + 0.75 + w * 0.045, bz) } else { v3(s.f.x, s.f.y + 1.25, s.f.z) }
         let r = v3(-cos(a) * cos(n), sin(n), sin(a) * cos(n))
+        if !boot { let frei = s.laub_frei(z, r, w)
+            s.kam_w = if frei < s.kam_w { frei } else { s.kam_w + (frei - s.kam_w) * min(1.0, dt * 1.6) }
+            w = min(w, s.kam_w) } else { s.kam_w = 99.0 }
         let p = z.plusmal(r, w)
         let k: f64 = 0.9
         while k > 0.15 && s.welt.im_haus(p.x, p.z, p.y) { p = z.plusmal(r, w * k)
             k -= 0.1 }
-        p.y = max(p.y, max(s.welt.hoehe(p.x, p.z), 0.0) + 0.55)
+        let bo = max(s.welt.hoehe(p.x, p.z), 0.0)
+        if !boot { for i in 0..9 { let ft = s.tritt_fein(p.x + ((i % 3).to_f64() - 1.0) * 0.45, p.z + ((i / 3).to_f64() - 1.0) * 0.45)
+            if ft < 90.0 { bo = max(bo, ft) } } }
+        p.y = max(p.y, bo + 0.55)
+        // Freie Sicht ueber Treppen, Boeschungen und Decks hinweg
+        if !boot { let dy = 0.0f64
+            for i in 1..10 { let u = i.to_f64() / 9.0
+                let qx_ = z.x + (p.x - z.x) * u
+                let qz_ = z.z + (p.z - z.z) * u
+                let ft = s.tritt_fein(qx_, qz_)
+                let g = (if ft < 90.0 { ft } else { s.welt.hoehe(qx_, qz_) }) + 0.30 * u
+                dy = max(dy, (g - (z.y + (p.y - z.y) * u)) / u) }
+            p.y += min(dy, 3.0) }
         s.kam.ort = p
         s.kam.blick(z, hoch)
         s.kam.fov = 52.0 + 6.0 * sm(5.0, 18.0, v) + (if s.gta.an { 12.0 * sm(16.0, 40.0, v) } else { 0.0 }) }
@@ -506,6 +521,26 @@ fn Spiel.kamera(mut s: Spiel, dt: f64) needs { G, W } {
         s.kam.ort = s.kam.ort.plus(v3(zm() * q, zm() * q, zm() * q)) }
     if se < 1.0 { s.kam.fov = klemm(2.0 * std.f64.atan(std.f64.tan(0.36) / se) * 180.0 / PI, s.kam.fov, 84.0) }
 }
+/// Wie weit die Kamera hinter die Figur darf, ohne im Laub zu stecken (Kronen als Ellipsoide: x, y, z, Radius, halbe Hoehe)
+fn Spiel.laub_frei(s: Spiel, z: V3, r: V3, w: f64) -> f64 {
+    let t = w
+    for i in 0..s.busch.len() / 5 { let o = i * 5
+        let dx = z.x - s.busch[o]
+        if abs(dx) > 14.0 { continue }
+        let dz = z.z - s.busch[o + 2]
+        if abs(dz) > 14.0 { continue }
+        let q = 1.0 / s.busch[o + 3]
+        let h = 1.0 / s.busch[o + 4]
+        let a = v3(dx * q, (z.y - s.busch[o + 1]) * h, dz * q)
+        let b = v3(r.x * q, r.y * h, r.z * q)
+        let A = b.x * b.x + b.y * b.y + b.z * b.z
+        let B = a.x * b.x + a.y * b.y + a.z * b.z
+        let C = a.x * a.x + a.y * a.y + a.z * a.z - 1.0
+        let D = B * B - A * C
+        if C <= 0.0 { t = min(t, 1.7) }
+        else if D > 0.0 { let e = (-B - sqrt(D)) / A
+            if e > 0.0 && e < t { t = e } } }
+    if t < w { max(1.15, t - 0.15) } else { w } }
 /// Sitz des Fahrers im fremden Boot
 pub fn Spiel.sitz(s: Spiel) -> V3 { let Y = TYP[s.b.typ]
     v3(Y.sitz[0] - 0.02, Y.sitz[2] - 0.9675 + (if Y.steht { 0.52 } else { 0.03 }), -Y.sitz[1]) }

@@ -32,4 +32,4 @@ float fres(float c, float n) { float g = sqrt(max(0, n*n-1+c*c)); if (n < 1 && n
 /// Streulicht des tiefen Wassers (Strahldichte) bei ungestoertem Licht
 float3 wasserFarbe() { float3 ex = WA+WS, E = uSonneE*max(uSonne.y, 0)*.95+shIrr(float3(0, 1, 0)); return E*WS/(ex*1.9)*.105*IPI*PI; }
 /// Kaustik: Buendelung des Sonnenlichts durch die Wellen, d = Weg im Wasser
-float kaustik(float2 p, float d) { float f = max(.012, d*.022); float2 e = float2(f, 0); float2 a = wellen(p-e.xy, f).s, b = wellen(p+e.xy, f).s, c = wellen(p-e.yx, f).s, g = wellen(p+e.yx, f).s; float k = d*.248/(2*f); float2x2 J = float2x2(1+(b.x-a.x)*k, (b.y-a.y)*k, (g.x-c.x)*k, 1+(g.y-c.y)*k); float D = abs(determinant(J)); return min(1/(D+.10+.02*d), 6)*(1.06+.02*d); }
+float kaustik(float2 p, float d) { float f = max(.012, d*.022); float2 e = float2(f, 0); float2 a = wellen(p-e.xy, f).s, b = wellen(p+e.xy, f).s, c = wellen(p-e.yx, f).s, g = wellen(p+e.yx, f).s; float k = d*.248/(2*f); float2x2 J = float2x2(1+(b.x-a.x)*k, (b.y-a.y)*k, (g.x-c.x)*k, 1+(g.y-c.y)*k); float D = abs(determinant(J)); return lerp(min(1/(D+.10+.02*d), 6)*(1.06+.02*d), 1, .85*smoothstep(1.8, 7, d)); }

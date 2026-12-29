@@ -13,7 +13,9 @@ pub struct Fuss { modus: u64 = 0, x: f64 = 0.0, z: f64 = 0.0, y: f64 = 0.0, th: 
 
 pub struct Spiel { mobil: bool, flags: u64 = 0, T: f64 = 0.0, da: [u8; 64] = [0; 64], offen: u64 = 0, geladen: u64 = 0, gesamt: u64 = 0, bereit: bool = false, ufer_bild: [u32; 4] = [0; 4], ufer_json: str = "", baeume: Vec<u8>, warte: u64 = 0,
     e: Einst = Einst {}, b: Boot = Boot {}, f: Fuss = Fuss {}, kam: Kamera = Kamera {},
-    himmel: Himmel, see: See, welt: Welt, eigen: Eigen, bild: Bild, st: Stoffe, sz: Szene, schaum: u32 = 0, wolken: u32 = 0, wetter_neu: bool = true, wetter_k: u64 = 0, test_kam: [f64; 7] = [0.0; 7],
+    busch: Vec<f64> = [],
+    kam_w: f64 = 99.0,
+    tr_b: Vec<f64> = [], tr: [f64; 5] = [0.0; 5], himmel: Himmel, see: See, welt: Welt, eigen: Eigen, bild: Bild, st: Stoffe, sz: Szene, schaum: u32 = 0, wolken: u32 = 0, wetter_neu: bool = true, wetter_k: u64 = 0, test_kam: [f64; 7] = [0.0; 7],
     flotte: Flotte, fx: Fx, corona: Corona, gang: Gang, gta: Gta, gast_raus: (Mensch, f64, f64), k: Sicht = Sicht {}, menu: Menu = Menu {}, hilfe: Hilfe = Hilfe {}, hand: Hand = Hand {}, tasten: [bool; 10] = [false; 10], wecker: Vec<Wecker>, orte: Vec<Startort>,
     uhr: f64 = 0.0, meld_bis: f64 = 0.0, rep_t: f64 = 0.0, anprall_t: f64 = -9.0, schlepp: bool = false, panel: bool = false, neu_da: bool = false, karte_b: u32 = 0, karte_c: u32 = 0, hud: f64 = 0.0, clip_t: f64 = 0.0, nass: f64 = 0.0, cw: f64 = 1.0, ch: f64 = 1.0 }
 
@@ -414,6 +416,19 @@ pub fn e_test(h: u64, was: [u8], a: f64, b: f64, c: f64, d: f64, e: f64, f: f64,
     let t = (try was.to_vec().into_str()).ok() ?? ""
     let r: f64 = 0.0
     if t == "kam" { s.test_kam = [a, b, c, d, e, f, g] }
+    else if t == "trittkarte" { s.tr = [a, b, c, d, e]
+        s.tr_b = [] }
+    else if t == "tritt" { for q in [a, b, c, d, e, f, g] { s.tr_b.push(q) } }
+    else if t == "boden" { if s.welt.fh.len() > 0 { r = 1.0
+        for q in [(a, b), (c, d), (e, f)] { let (k, h) = q
+            s.welt.fh[k.to_u64()] = h.to_i16() } } }
+    else if t == "busch" { for q in [a, b, c, d, e] { s.busch.push(q) } }
+    else if t == "kx" { r = s.kam.ort.x }
+    else if t == "ky" { r = s.kam.ort.y }
+    else if t == "kz" { r = s.kam.ort.z }
+    else if t == "fx" { r = s.f.x }
+    else if t == "fy" { r = s.f.y }
+    else if t == "fz" { r = s.f.z }
     else if t == "wetter" { s.e.zeit = a
         s.e.wolke = b
         s.e.wind = c

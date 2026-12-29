@@ -243,8 +243,29 @@ pub fn Spiel.fahren(mut s: Spiel, dt: f64, g_: f64, l_: f64) needs { G, W, Ton }
     s.b.roll += (r0 - s.b.roll) * min(1.0, dt * 4.5)
     s.eigen.prop = rest(s.eigen.prop + s.b.gas * dt * 40.0, ZPI)
 }
+/// feine Trittkarte des Badeplatzes (kommt von der PC-Fassung): Hoehe, 500 wo etwas steht, 999 ausserhalb
+pub fn Spiel.tritt_fein(s: Spiel, x: f64, z: f64) -> f64 {
+    if s.tr_b.len() == 0 { return 999.0 }
+    let u = (x - s.tr[0]) / s.tr[2]
+    let v = (z - s.tr[1]) / s.tr[2]
+    if u < 0.0 || v < 0.0 || u >= s.tr[3] - 1.0 || v >= s.tr[4] - 1.0 { return 999.0 }
+    let n = s.tr[3].to_u64()
+    let i = floor(u).to_u64()
+    let j = floor(v).to_u64()
+    let a = u - floor(u)
+    let b = v - floor(v)
+    let o = j * n + i
+    let m = s.tr_b[(if b < 0.5 { o } else { o + n }) + (if a < 0.5 { 0u64 } else { 1u64 })]
+    if m > 90.0 { return 500.0 }
+    let h: [f64; 4] = [s.tr_b[o], s.tr_b[o + 1], s.tr_b[o + n], s.tr_b[o + n + 1]]
+    for q in 0u64..4 { if h[q] > 90.0 { h[q] = m } }
+    (h[0] * (1.0 - a) + h[1] * a) * (1.0 - b) + (h[2] * (1.0 - a) + h[3] * a) * b }
+fn Spiel.versperrt(s: Spiel, x: f64, z: f64) -> bool { let t = s.tritt_fein(x, z)
+    if t > 900.0 { im_weg(x, z) } else { t > 90.0 } }
 /// Boden unter der Figur, Stege tragen sie
-fn Spiel.tritt(s: Spiel) -> f64 { let b = s.welt.boden(s.f.x, s.f.z)
+fn Spiel.tritt(s: Spiel) -> f64 { let t = s.tritt_fein(s.f.x, s.f.z)
+    if t < 90.0 { return t }
+    let b = s.welt.boden(s.f.x, s.f.z)
     if s.welt.steg_ab(s.f.x, s.f.z) < 1.0 { max(0.73, b) } else { b } }
 pub fn Spiel.laufen(mut s: Spiel, dt: f64, g_: f64, l: f64) needs { G, W } {
     let tief = s.tritt()
@@ -259,7 +280,7 @@ pub fn Spiel.laufen(mut s: Spiel, dt: f64, g_: f64, l: f64) needs { G, W } {
     let az = s.f.z
     s.f.x += sin(s.f.th) * s.f.v * dt
     s.f.z += cos(s.f.th) * s.f.v * dt
-    if s.tritt() - tief > 0.9 || s.welt.im_haus(s.f.x, s.f.z, 0.0) || (im_weg(s.f.x, s.f.z) && !im_weg(ax, az)) { s.f.x = ax
+    if s.tritt() - tief > 0.9 || s.welt.im_haus(s.f.x, s.f.z, 0.0) || (s.versperrt(s.f.x, s.f.z) && !s.versperrt(ax, az)) { s.f.x = ax
         s.f.z = az
         s.f.v = 0.0 }
     let nb = max(s.tritt(), -1.2)

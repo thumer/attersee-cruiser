@@ -119,7 +119,7 @@ Jeder Push auf `blood-wasm` lädt das Spiel in eine eigene Azure Static Web App 
 
 - Gelände, Uferhöhen und Baumstandorte: © BEV, Bundesamt für Eich- und Vermessungswesen, ALS-Höhendaten (CC BY 4.0)
 - Luftbild und Uferbilder: © [basemap.at](https://basemap.at) (CC BY 4.0)
-- Ufer, Gebäude, Stege: © [OpenStreetMap](https://www.openstreetmap.org/copyright)-Mitwirkende (ODbL)
+- Ufer, Gebäude, Stege, Straßen: © [OpenStreetMap](https://www.openstreetmap.org/copyright)-Mitwirkende (ODbL)
 - Bäume, Sträucher und Oberflächen (Putz, Ziegel, Holz, Fels): [Poly Haven](https://polyhaven.com) (CC0)
 - Grafik: eigener Renderer in Blood. Licht- und Materialformeln folgen [three.js](https://threejs.org) (MIT, siehe `app/lib/three-LICENSE.txt`)
 - Spielfigur: [ICT-FaceKit](https://github.com/USC-ICT/ICT-FaceKit) (MIT, siehe `app/lib/ICT-FaceKit-LICENSE.txt`) für die Kopfform, Human Base Meshes von Blender Studio (CC0) für den Körper. Das Gesicht des Kapitäns ist mit Einverständnis nach einer echten Person gestaltet.

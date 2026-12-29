@@ -23,6 +23,8 @@ public sealed class Baum
     /// <summary>Blattfarbe je Art, linear</summary>
     public static readonly Vector3[] Laubfarbe = [new(.072f, .118f, .026f), new(.052f, .098f, .020f), new(.064f, .116f, .022f), new(.070f, .116f, .032f), new(.086f, .128f, .032f), new(.110f, .150f, .040f), new(.056f, .098f, .022f), new(.024f, .044f, .017f), new(.031f, .054f, .020f), new(.020f, .039f, .018f), new(.072f, .100f, .088f), new(.036f, .060f, .020f), new(.030f, .050f, .015f), new(.105f, .016f, .018f), new(.040f, .015f, .018f), new(.060f, .102f, .025f)];
     public static readonly Vector3[] Rinde = [new(.13f, .11f, .09f), new(.17f, .165f, .15f), new(.12f, .10f, .08f), new(.12f, .10f, .08f), new(.55f, .53f, .49f), new(.13f, .10f, .075f), new(.14f, .13f, .105f), new(.12f, .085f, .062f), new(.12f, .085f, .062f), new(.15f, .13f, .115f), new(.10f, .085f, .07f), new(.10f, .075f, .06f), new(.10f, .06f, .042f), new(.10f, .08f, .07f), new(.11f, .10f, .09f), new(.12f, .095f, .075f)];
+    /// <summary>Ovale Blaetter nur ganz nah und nicht bei Nadelbaeumen</summary>
+    public static bool Sechs(int art, int stufe) => stufe == 0 && art is < 7 or > 10 && stufe == 0; bool sechs;
     public readonly Netz16 Laub = new(), Holz = new(); Wuerfel r; readonly float fein; readonly int stufe; float viel, gross; public float Hoehe;
     readonly List<(Vector3 p, Vector3 n, Vector3 t, float l, float b, int h)> bl = new(); readonly List<(Vector3[] p, float[] r)> aeste = new();
     // hier gilt z nach oben (wie im Entwurf), erst beim Schreiben wird gedreht
@@ -88,8 +90,11 @@ public sealed class Baum
             case 14: Krone((t, w) => 5.8f * vs * P(Sin(PI * (t * .76f + .20f)), .62f) * (1 + .08f * Sin(w * 3 + t * 4 + spielart)), 15, 1.6f, 105, 1.65f, 1250, .22f, stamm: .02f, innen: .6f); break;
             default: Krone((t, w) => 1.75f * vs * P(Sin(PI * (t * .62f + .34f)), .55f) * (1 + .16f * Sin(w * 3 + t * 4 + spielart) + .08f * Sin(w * 5)), 2.6f, .12f, 62, .48f, 6500, .095f, stamm: .012f, innen: .45f, zweig: .6f); break;
         }
-        // Blatt: Raute, an der Mittelrippe leicht gefaltet
-        foreach (var (p, n, t, l, b, h) in bl) { if (p.Z < -.2f) continue; var s = Vector3.Cross(n, t); var x = t * l * .5f; var y = s * b * .5f; var hoch = n * b * .14f; int hh = Math.Clamp(h, 20, 255); var N = Um(n); Laub.Ecke(Um(p - x), N, hh); Laub.Ecke(Um(p + y - x * .12f + hoch), Um(E(n - s * .3f)), hh); Laub.Ecke(Um(p + x), N, hh); Laub.Ecke(Um(p - y - x * .12f + hoch), Um(E(n + s * .3f)), hh); Hoehe = MathF.Max(Hoehe, p.Z); }
+        // Blatt: nah ein spitzes Oval aus vier Dreiecken, sonst eine Raute; an der Mittelrippe leicht gefaltet
+        sechs = Sechs(art, stufe);
+        foreach (var (p, n, t, l, b, h) in bl) { if (p.Z < -.2f) continue; var s = Vector3.Cross(n, t); var x = t * l * .5f; var y = s * b * .5f; var hoch = n * b * .14f; int hh = Math.Clamp(h, 20, 255); var N = Um(n);
+            if (sechs) { var yb = y * .92f; var nl = Um(E(n - s * .3f)); var nr = Um(E(n + s * .3f)); Laub.Ecke(Um(p - x), N, hh); Laub.Ecke(Um(p + yb - x * .40f + hoch), nl, hh); Laub.Ecke(Um(p + yb * .74f + x * .34f + hoch * .8f), nl, hh); Laub.Ecke(Um(p + x - n * l * .05f), Um(E(n + t * .2f)), hh); Laub.Ecke(Um(p - yb * .74f + x * .34f + hoch * .8f), nr, hh); Laub.Ecke(Um(p - yb - x * .40f + hoch), nr, hh); Hoehe = MathF.Max(Hoehe, p.Z); continue; }
+            Laub.Ecke(Um(p - x), N, hh); Laub.Ecke(Um(p + y - x * .12f + hoch), Um(E(n - s * .3f)), hh); Laub.Ecke(Um(p + x), N, hh); Laub.Ecke(Um(p - y - x * .12f + hoch), Um(E(n + s * .3f)), hh); Hoehe = MathF.Max(Hoehe, p.Z); }
         int k = stufe == 0 ? 7 : stufe == 1 ? 4 : 3; foreach (var (Q, R) in aeste) { int a0 = Holz.N; int kk = R[0] > .06f && stufe == 0 ? 12 : R[0] < .012f ? 3 : k; for (int i = 0; i < Q.Length; i++) { var t = E(Q[Math.Min(i + 1, Q.Length - 1)] - Q[Math.Max(i - 1, 0)]); var x = E(Vector3.Cross(t, new(.31f, .95f, .02f))); var y = Vector3.Cross(t, x); for (int j = 0; j < kk; j++) { var d = x * MathF.Cos(j * 6.2832f / kk) + y * Sin(j * 6.2832f / kk); Holz.Ecke(Um(Q[i] + d * R[i]), Um(d), (int)MathF.Min(255, R[i] * 400)); } if (i > 0) for (int j = 0; j < kk; j++) { uint a = (uint)(a0 + (i - 1) * kk + j), b = (uint)(a0 + (i - 1) * kk + (j + 1) % kk); Holz.I.AddRange([a, b, b + (uint)kk, a, b + (uint)kk, a + (uint)kk]); } } }
         bl.Clear(); aeste.Clear();
     }
