@@ -375,6 +375,7 @@ fn Spiel.schritt(mut s: Spiel, dt: f64) needs { G, W, Ton } {
     for i in 0..s.eigen.figur.clips.len() { if s.eigen.figur.clips[i].name != name { continue }
         let D = s.eigen.figur.clips[i].dauer
         s.eigen.clip(i, if s.f.modus == 0 { klemm(0.5 + s.b.ruder * 0.5, 0.0, 1.0) * D * 0.999 } else { rest(s.clip_t, max(0.01, D)) }) }
+    if s.f.modus == 0 { s.gang.daumen(mut s.eigen.figur) }
     if s.gta.an && (s.f.modus == 3 || s.f.modus == 0) { s.gta_figur() }
     if s.f.modus == 1 || s.f.modus == 2 { let w = s.f.modus == 2
         s.nass = if w { 1.0 } else { max(0.0, s.nass - dt / 45.0) }
