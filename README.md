@@ -1,10 +1,45 @@
 <img src="app/icon-192.png" width="96" align="right" alt="">
 
+# Attersee Real, die PC-Fassung
+
+Dieser Zweig (`hyperreal`) macht aus dem Browserspiel ein natives Windows-Spiel mit dem Ziel, dass man es von einem Foto kaum unterscheidet. Jedes Licht wird verfolgt wie in der Wirklichkeit: Direct3D 12, vollständiges Path Tracing und DLSS Ray Reconstruction. Der Spielablauf ist derselbe Blood-Kern wie auf `blood-wasm`, er läuft hier in Wasmtime.
+
+![Boot vor Litzlberg](docs/pc_boot.jpg)
+![Am Steuer](docs/pc_kapitaen.jpg)
+
+**Starten:** `Attersee Real starten.cmd` doppelklicken. Beim ersten Mal wird das Spiel gebaut.
+
+**Voraussetzungen:** Windows 11, NVIDIA GeForce RTX mit aktuellem Treiber (der Entrauscher steckt im Treiber und wird nicht mitgeliefert), rund 6 GB freier Grafikspeicher, WebView2 (in Windows 11 enthalten), zum Bauen das .NET SDK 11.
+
+**Zusätzliche Tasten:** F11 oder Alt+Enter Vollbild, F3 Messwerte. „Bildqualität“ steht bei den Einstellungen, „Automatisch“ hält etwa 60 Bilder pro Sekunde.
+
+**Gemessen** auf einer RTX 4090, fahrend, Ausgabe in 4K:
+
+| Stufe | gerechnet in | ms pro Bild |
+|---|---|---|
+| 1, zwei Strahlen je Bildpunkt | 3840 × 2130 | 71,7 |
+| 2 | 3840 × 2130 | 39,0 |
+| 3 | 2560 × 1420 | 19,8 |
+| 4 | 1920 × 1065 | 12,9 |
+| 5 | 1280 × 710 | 7,8 |
+
+| Ordner | Inhalt |
+|---|---|
+| `pc/*.cs` | Fenster, Grafikkarte, Kern-Anbindung, Landschaft, Häuser, Bäume |
+| `pc/shader/` | Himmel und Wolken, Wellen, Path Tracer, Stoffe, Effekte, Kamera |
+| `pc/daten/` | Oberflächen, Kronenbilder, simuliertes T-Shirt |
+| `pc/ui/` | Bedienoberfläche über dem Bild |
+| `pc/werkzeug/` | Erzeugung der Daten |
+
+Alles Weitere zu Steuerung, GTA-Modus und Quellen gilt für beide Fassungen und steht unten.
+
+---
+
 # Attersee Cruiser, Blood-Fassung
 
 **Leinen los. Der See gehört dir.**
 
-Dieser Zweig (`blood-wasm`) ist das ganze Spiel noch einmal, neu geschrieben in [Blood](https://blood-lang.org) und nach WebAssembly übersetzt: Spielablauf, Fahrphysik, Verkehr, GTA-Modus, Grafik und Klang. Kein three.js, kein Bundler. JavaScript ist nur noch eine dünne Schicht zum Browser (`app/wirt.js`). Das Original mit three.js liegt auf `main`.
+Der Zweig `blood-wasm`, auf dem dieser hier aufbaut, ist das ganze Spiel noch einmal, neu geschrieben in [Blood](https://blood-lang.org) und nach WebAssembly übersetzt: Spielablauf, Fahrphysik, Verkehr, GTA-Modus, Grafik und Klang. Kein three.js, kein Bundler. JavaScript ist nur noch eine dünne Schicht zum Browser (`app/wirt.js`). Das Original mit three.js liegt auf `main`.
 
 Mit dem Elektroboot über den echten Attersee, direkt im Browser. Gelände, Ufer, Orte und Wälder stammen aus amtlichen Geodaten, Wetter und Uhrzeit stellst du selbst ein. Den Startort wählst du im Hauptmenü, von der schwimmenden Bar vor Attersee über Schloss Litzlberg bis Unterach. Unterwegs sind 18 Bootsarten, vom Tretboot bis zum Ausflugsschiff. Wer sie rammt, sieht es am Rumpf. Auf dem Handy spielt es sich wie mit einem Controller, installiert läuft es auch ohne Netz.
 

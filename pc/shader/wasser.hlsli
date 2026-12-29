@@ -1,5 +1,5 @@
 // Seeoberflaeche: Hoehe, Neigung, Schnitt mit dem Strahl, Farbe des Wassers
-static const float3 WA = float3(.42, .088, .100), WS = float3(.0100, .0215, .0265);
+static const float3 WA = float3(.42, .088, .100), WS = float3(.0052, .0122, .0168);
 struct See { float h; float2 s; float rest; float schaum, blasen; };
 float boe(float2 X) { return .80+.42*(fbm2(X*.011+uZeit*.02, 3)*1.15)*(.55+.9*rau2(X*.0031+uZeit*.004)); }
 float langW(float k) { return smoothstep(3.3, 2.7, k); }
