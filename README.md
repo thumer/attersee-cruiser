@@ -13,15 +13,18 @@ Dieser Zweig (`hyperreal`) macht aus dem Browserspiel ein natives Windows-Spiel 
 
 **Zusätzliche Tasten:** F11 oder Alt+Enter Vollbild, F3 Messwerte. „Bildqualität“ steht bei den Einstellungen, „Automatisch“ hält etwa 60 Bilder pro Sekunde.
 
-**Gemessen** auf einer RTX 4090, fahrend, Ausgabe in 4K:
+**Gemessen** auf einer RTX 4090, Boot steht, Ausgabe in 4K, reine Rechenzeit der Grafikkarte in ms pro Bild:
 
-| Stufe | gerechnet in | ms pro Bild |
-|---|---|---|
-| 1, zwei Strahlen je Bildpunkt | 3840 × 2130 | 71,7 |
-| 2 | 3840 × 2130 | 39,0 |
-| 3 | 2560 × 1420 | 19,8 |
-| 4 | 1920 × 1065 | 12,9 |
-| 5 | 1280 × 710 | 7,8 |
+| Stufe | gerechnet in | offener See | Badeplatz |
+|---|---|---|---|
+| 1, zwei Strahlen je Bildpunkt | 3840 × 2054 | 38,5 | 53,1 |
+| 2 | 3840 × 2054 | 23,7 | 30,4 |
+| 3 | 2560 × 1369 | 13,1 | 15,9 |
+| 4 | 2259 × 1208 | 10,7 | 13,2 |
+| 5 | 1920 × 1027 | 8,8 | 10,9 |
+| 6 | 1280 × 685 | 5,8 | 6,8 |
+
+Gestreutes Licht rechnet Oberflächen nur mit ihrer mittleren Farbe, und schwache Strahlen enden zufällig früher, die übrigen zählen dafür mehr.
 
 | Ordner | Inhalt |
 |---|---|

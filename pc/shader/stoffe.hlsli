@@ -65,10 +65,10 @@ void feinheit(inout Ob o, float3 p, float3 n0, float fuss, float2 uv, inout floa
     nO = n;
 }
 /// Oberflaeche am Treffer aufbauen
-Ob oberflaeche(Treffer h, float3 ro, float3 d, float weit)
+Ob oberflaeche(Treffer h, float3 ro, float3 d, float weit, uint wie = 0) // wie: 0 genau, 1 nur mittlere Farben, 2 nur Boden und Laub vereinfacht
 {
-    Ob o = (Ob)0; o.V = -d; o.P = o.Ps = ro+d*h.t; o.Pa = o.P+uCneu*float3(1, 0, 1); o.weit = weit; o.alpha = 1; o.spez = 1; o.lichtdurch = 0; Netz n = netz(h.netz);
-    if (h.fest) { land(o, h, n, d); return o; }
+    Ob o = (Ob)0; o.V = -d; o.P = o.Ps = ro+d*h.t; o.Pa = o.P+uCneu*float3(1, 0, 1); o.weit = weit; o.alpha = 1; o.spez = 1; o.lichtdurch = 0; Netz n = netz(h.netz); bool grob = wie == 1 || wie == 2 && h.fest && n.stoff <= 2;
+    if (h.fest) { land(o, h, n, d, grob); return o; }
     ByteAddressBuffer ib = ROH(n.ib), vb = ROH(n.vb); uint3 ix = ib.Load3((n.ab+h.prim*3)*4); float3 b = float3(1-h.bary.x-h.bary.y, h.bary); Ecke e0 = ecke(vb, ix.x, n.form), e1 = ecke(vb, ix.y, n.form), e2 = ecke(vb, ix.z, n.form);
     float3 po = e0.p*b.x+e1.p*b.y+e2.p*b.z, no = normalize(e0.n*b.x+e1.n*b.y+e2.n*b.z+1e-7), ng = cross(e1.p-e0.p, e2.p-e0.p); float2 uv = e0.uv*b.x+e1.uv*b.y+e2.uv*b.z; float3 vc = e0.c*b.x+e1.c*b.y+e2.c*b.z; uint m = e0.m; float3x3 R = (float3x3)h.M;
     { float se = dot(ng, e0.n+e1.n+e2.n) < 0 ? -1 : 1; float3 a0 = po-e0.p, a1 = po-e1.p, a2 = po-e2.p; float aus = dot(mul(R, ng*se), d) > 0 ? -1 : 1; a0 -= e0.n*min(0, dot(a0, e0.n*aus))*aus; a1 -= e1.n*min(0, dot(a1, e1.n*aus))*aus; a2 -= e2.n*min(0, dot(a2, e2.n*aus))*aus; float3 v = (e0.p+a0)*b.x+(e1.p+a1)*b.y+(e2.p+a2)*b.z-po; float lv = length(v); v *= min(1, .02/max(lv, 1e-6)); o.Ps = o.P+mul(R, v); }
@@ -85,7 +85,7 @@ Ob oberflaeche(Treffer h, float3 ro, float3 d, float weit)
     if ((fl & 262144) != 0) { float2 q = frac(uv)-.5, g = frac(uv*2)-.5; float l = length(g), w = length(q); float2 z = floor(frac(uv)*2); float gr = z.x == z.y ? smoothstep(.15, .125, l)*smoothstep(.065, .09, l) : smoothstep(.07, .05, l); float mi = max(smoothstep(.045, .032, w), smoothstep(.03, .018, min(length(frac(uv+float2(.5, 0))-.5), length(frac(uv+float2(0, .5))-.5)))); o.alb = lerp(float3(.376, .005, .010), float3(.896, .823, .687), max(gr, mi)); }
     if ((fl & 4) != 0 && X.x > .5) { float2 q = float2(atan2(po0.x, po0.z)*.42, po0.y)*7.5, z = floor(q), f = frac(q)-.5; float r = h21(z); f += (h22(z+3)-.5)*.35; float w = atan2(f.y, f.x)+r*6.3, l = length(f)/(.30+.09*cos(w*5)); float3 g = lerp(float3(.55, .02, .03), float3(.60, .06, .02), saturate(po0.y)); float bl = abs(sin(q.x*2.1+sin(q.y*3)*1.3)); g = lerp(g, float3(.02, .16, .08), smoothstep(.85, .95, bl)*.8); float3 c = r < .5 ? float3(.85, .80, .70) : r < .75 ? float3(.90, .55, .04) : float3(.85, .25, .35); g = lerp(g, c, smoothstep(1, .92, l)); o.alb = lerp(g, float3(.85, .55, .05), smoothstep(.28, .22, l)); }
     o.leucht = o.alb*s2.w*2; if ((fl & 512) != 0) o.leucht *= .15+1.6*step(.5, frac(uZeit*1.7+step(0, po.z)*.5))*step(.35, frac(uZeit*8.5));
-    feinheit(o, po0, no0, fu, uv, no0); if (n.a != 0) { float3 dn = no0-normalize(ecke(ROH(n.a), ix.x, n.form).n*b.x+ecke(ROH(n.a), ix.y, n.form).n*b.y+ecke(ROH(n.a), ix.z, n.form).n*b.z+1e-7); no = normalize(no+dn); } else no = no0;
+    if (!grob) feinheit(o, po0, no0, fu, uv, no0); else { if (o.kl == 7 && uv.y > 4.9) o.alb = float3(.05, .03, .018); if (o.kl == 4 || o.kl == 5) o.rau = .92; if (o.kl == 17) o.alb = lerp(o.alb*float3(1.25, 1.5, 1.8)*.9, float3(.19, .078, .029), .5); if (o.kl == 21) o.lichtdurch = o.alb*.16; } if (n.a != 0) { if (!grob) { float3 dn = no0-normalize(ecke(ROH(n.a), ix.x, n.form).n*b.x+ecke(ROH(n.a), ix.y, n.form).n*b.y+ecke(ROH(n.a), ix.z, n.form).n*b.z+1e-7); no = normalize(no+dn); } } else no = no0;
     if (tuch) o.lichtdurch = o.alb*s4.z;
     if (X.y > 0 && o.kl >= 4 && o.kl <= 7) { o.alb *= lerp(1, o.kl == 6 ? .92 : .55, X.y); o.rau = lerp(o.rau, .14, X.y); }
     // Dellen und Russ
