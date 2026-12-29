@@ -124,7 +124,7 @@ pub fn Spiel.verkehr(mut s: Spiel, dt: f64) needs { G, W, Ton } {
             let q = if m.nass { qyzx(0.12 * sin(m.t * 4.0), m.th, 0.12 * sin(m.t * 5.0 + 1.0)) } else { qyzx(m.w, m.th, m.w * 0.6) }
             let M = m4trs(v3(m.x, m.y + (if m.nass { 0.0 } else { 0.9 }), m.z), q, v3(m.m.g, m.m.g, m.m.g))
             if !m.nass { M = M.mal(m4ort(0.0, -0.9, 0.0)) }
-            s.flotte.dazu(s.flotte.gs[2], M, m.m.hemd, m.m.haar, m.m.hose, [0.0; 4], 0.0) }
+            s.flotte.dazu(s.flotte.gs[wer_ist(m.m) * 6 + 2], M, m.m.hemd, m.m.haar, m.m.hose, [0.0; 4], 0.0) }
     }
     // das gekaperte Boot des Spielers
     if s.b.typ != 0 && !s.b.weg { let k = s.flotte.nah[s.b.typ]
@@ -134,9 +134,11 @@ pub fn Spiel.verkehr(mut s: Spiel, dt: f64) needs { G, W, Ton } {
         s.flotte.dazu1(k, m4ort(x, 0.0, z)) } }
     for q in s.flotte.inseln { if hypot(q[0] - C.x, q[1] - C.z) < weit * 0.5 { let k2 = s.flotte.insel
         s.flotte.dazu1(k2, boot_m(q[0], s.see.hoehe(q[0], q[1], T) * 0.5 - 0.06, q[1], q[2], k * 0.5 * sin(T + q[0]), k * 0.5 * sin(T * 1.2 + q[1]), 1.0)) } }
+    s.schwaene(dt)
     let db = hypot(BAR_X - C.x, BAR_Z - C.z)
     if db < 3500.0 { let M = boot_m(BAR_X, 0.02 * sin(T * 0.9), BAR_Z, BAR_TH + 0.04 * sin(T * 0.05), 0.006 * sin(T * 0.8) * (0.4 + s.e.wind), 0.009 * sin(T * 1.05) * (0.4 + s.e.wind), 1.0)
         s.flotte.dazu1(s.flotte.bar, M)
+        s.flotte.dazu1(s.flotte.bar_glas, M)
         if db < 420.0 { for g in s.flotte.gaeste { s.flotte.auf(M, if g.steht { 2 } else { 0 }, g.x, g.y, g.z, g.th, g.m) } } }
     let ds = hypot(-2680.0 - C.x, -4850.0 - C.z)
     if ds < 9000.0 { s.flotte.dazu1(if ds < (if s.mobil { 260.0 } else { 600.0 }) { s.flotte.schloss } else { s.flotte.schloss_f }, m4ort(-2680.0, 0.0, -4850.0)) }

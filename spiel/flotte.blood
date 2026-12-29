@@ -41,13 +41,13 @@ uniform sampler2D uRausch; in vec2 vU; in vec3 vR; void main(){ vec3 a = vec3(.0
 const NAH_: u64 = 0
 const FERN_: u64 = 1
 
-pub struct Flotte { mobil: bool, liste: Vec<Fb>, leute: Vec<Schwimmer>, leute_nr: u64 = 0, saetze: Vec<Satz>, nah: [u64; 37] = [NIX; 37], fern: [u64; 37] = [NIX; 37], gs: [u64; 6] = [NIX; 6], paddel: u64 = NIX, segel: u64 = NIX, persenning: u64 = NIX, insel: u64 = NIX, bar: u64 = NIX, bad: u64 = NIX, boje: u64 = NIX, schloss: u64 = NIX, schloss_f: u64 = NIX, molotow: u64 = NIX, kiste: u64 = NIX, rampe: u64 = NIX,
+pub struct Flotte { mobil: bool, liste: Vec<Fb>, leute: Vec<Schwimmer>, leute_nr: u64 = 0, saetze: Vec<Satz>, nah: [u64; 37] = [NIX; 37], fern: [u64; 37] = [NIX; 37], gs: [u64; 24] = [NIX; 24], sw: Schwaene, paddel: u64 = NIX, segel: u64 = NIX, persenning: u64 = NIX, insel: u64 = NIX, bar: u64 = NIX, bar_glas: u64 = NIX, bad: u64 = NIX, boje: u64 = NIX, schloss: u64 = NIX, schloss_f: u64 = NIX, molotow: u64 = NIX, kiste: u64 = NIX, rampe: u64 = NIX,
     rnd: Zufall = Zufall { s: 91 }, bojen: Vec<(f64, f64)>, inseln: Vec<[f64; 3]>, gaeste: Vec<Gast>, spuren: Vec<Spurlinie>, nah_g: f64 = 26.0, nah_b: f64 = 170.0, da: bool = false,
     R: V3 = V3 {}, C: V3 = V3 {}, inst: Vec<f32>, tex: u32 = 0, texh: u32 = 1024, p: u32 = 0, ps: u32 = 0, l: i32 = 0, ls: i32 = 0,
     p_spur: u32 = 0, sp_vao: u32 = 0, sp_vb: u32 = 0, sp_ib: u32 = 0, sp_max: u64 = 0, sp_d: Vec<f32>, sp_n: u32 = 0, p_str: u32 = 0, str_vao: u32 = 0, str_n: u32 = 0, str_l: V3 = V3 {}, str_da: bool = false }
 
 pub fn flotte_neu(mobil: bool) -> Flotte needs { G } {
-    let f = Flotte { mobil, liste: [], leute: [], saetze: [], bojen: [], inseln: [], gaeste: [], spuren: [], inst: [], sp_d: [] }
+    let f = Flotte { mobil, liste: [], leute: [], saetze: [], bojen: [], inseln: [], gaeste: [], spuren: [], inst: [], sp_d: [], sw: schwaene_neu() }
     f.nah_g = if mobil { 9.0 } else { 26.0 }
     f.nah_b = if mobil { 70.0 } else { 170.0 }
     f.p = shader("#define FLOTTE\n", [G_STOFFE, G_MODELL_VS], [G_DUNST, G_OBER, G_LICHT, G_PBR, G_ORT, G_MODELL_FS])
@@ -86,9 +86,14 @@ pub fn Flotte.dazu_satz(mut f: Flotte, name: str, vao: u32, ab: u32, n: u32, far
     let kurz = if fern { name[0..name.len() - 2].clone() } else { name.clone() }
     let t = typ_nr(kurz)
     if t != 9999 { if fern { f.fern[t] = k } else { f.nah[t] = k } }
-    let g: [str; 6] = ["gast_sitzt", "gast_sitzt_f", "gast_steht", "gast_steht_f", "gast_boot", "gast_boot_f"]
-    for i in 0u64..6 { if g[i] == name { f.gs[i] = k } }
-    if name == "paddel" { f.paddel = k } else if name == "segel" { f.segel = k } else if name == "segelpersenning" { f.persenning = k } else if name == "badeinsel" { f.insel = k } else if name == "bar" { f.bar = k } else if name == "badeplatz" { f.bad = k }
+    f.sw.name(name, k)
+    // vier Menschen: 0 Mann mit Hemd, 1 Mann in Badehose, 2 Frau im Bikini, 3 Frau mit Top
+    let art: [str; 3] = ["gast_sitzt", "gast_steht", "gast_boot"]
+    let wer: [str; 4] = ["", "2", "3", "4"]
+    for v in 0u64..4 { for i in 0u64..3 { let voll = "${art[i]}${wer[v]}"
+        if voll == name { f.gs[v * 6 + i * 2] = k }
+        if "${voll}_f" == name { f.gs[v * 6 + i * 2 + 1] = k } } }
+    if name == "paddel" { f.paddel = k } else if name == "segel" { f.segel = k } else if name == "segelpersenning" { f.persenning = k } else if name == "badeinsel" { f.insel = k } else if name == "bar" { f.bar = k } else if name == "bar_glas" { f.bar_glas = k } else if name == "badeplatz" { f.bad = k }
     else if name == "boje" { f.boje = k } else if name == "schloss" { f.schloss = k } else if name == "schloss_f" { f.schloss_f = k } else if name == "molotow" { f.molotow = k; f.saetze[k].farbe = 0 } else if name == "kiste" { f.kiste = k; f.saetze[k].farbe = 0 } else if name == "rampe" { f.rampe = k; f.saetze[k].farbe = 0 }
 }
 /// ein Stueck fuer dieses Bild; M in Weltkoordinaten, Farben als 0xRRGGBB
@@ -102,12 +107,14 @@ pub fn Flotte.dazu(mut f: Flotte, k: u64, M: M4, a: f64, b: f64, c: f64, be: [f6
 }
 pub fn Flotte.dazu1(mut f: Flotte, k: u64, M: M4) { f.dazu(k, M, -1.0, -1.0, -1.0, [0.0; 4], 0.0) }
 pub fn Flotte.boot_dazu(mut f: Flotte, k: u64, M: M4, b: Fb) { f.dazu(k, M, b.rumpf, b.plane, -1.0, b.beule, b.russ) }
+/// welcher der vier Menschen: haengt nur an der Groesse, bleibt also gleich
+pub fn wer_ist(m: Mensch) -> u64 { (m.g * 100000.0).to_u64() % 4 }
 /// Mensch auf einem Boot oder Steg; art: 0 sitzt, 2 steht, 4 sitzt im Boot
 pub fn Flotte.auf(mut f: Flotte, M: M4, art: u64, x: f64, y: f64, z: f64, th: f64, m: Mensch) {
     let g = m.g * 1.02
     let N = M.mal(m4trs(v3(x, y, z), qy(th + PI / 2.0), v3(g, g, g)))
     let fern = hypot(N.m[12] - f.C.x, N.m[14] - f.C.z) > f.nah_g
-    f.dazu(f.gs[if fern { art + 1 } else { art }], N, m.hemd, m.haar, m.hose, [0.0; 4], 0.0)
+    f.dazu(f.gs[wer_ist(m) * 6 + (if fern { art + 1 } else { art })], N, m.hemd, m.haar, m.hose, [0.0; 4], 0.0)
 }
 pub fn Flotte.leere(mut f: Flotte, R: V3, C: V3) { f.R = R
     f.C = C
@@ -301,17 +308,16 @@ pub fn Flotte.baue(mut f: Flotte, w: Welt) needs { G } {
             f.inseln.push([X, Z, t]) } }
     f.inseln.push([BAD_X - 34.0, BAD_Z - 4.0, 0.4])
     // Gaeste der Bar
-    let zd: f64 = 0.82
+    let zd: f64 = 1.0
     let r = f.rnd
-    for (x, y) in [(-0.9f64, 1.6f64), (-0.9, -1.6), (2.3, 1.5), (2.3, -1.5), (4.1, 0.2)] { for a in [0.6f64, 2.7, 4.7] { if r.neu() < 0.72 {
+    for (x, y) in [(0.75f64, 1.75f64), (0.70, -1.80), (2.75, 1.62), (2.95, -1.50), (4.85, 1.35)] { for a in [0.6f64, 2.7, 4.7] { if r.neu() < 0.72 {
         let m = mensch(mut r)
-        f.gaeste.push(Gast { steht: false, x: x + 0.70 * cos(a), z: -(y + 0.70 * sin(a)), y: zd + 0.47 - 0.9675, th: a + PI, m }) } } }
-    let bx: f64 = -5.3 + 1.35
-    for y in [-1.4f64, 0.0, 0.7] { let th = PI + (r.neu() - 0.5) * 0.7
-        let m = mensch(mut r)
-        f.gaeste.push(Gast { steht: true, x: bx + 1.75, z: -y, y: zd, th, m }) }
+        f.gaeste.push(Gast { steht: false, x: x + 0.71 * cos(a), z: -(y + 0.71 * sin(a)), y: zd + 0.452 - 0.797 * m.g * 1.02, th: a + PI, m }) } } }
+    // Stehende: an der Theke, am Stehtisch und hinter der Bar
+    for (x, y, th) in [(-1.72f64, -0.95f64, PI + 0.25), (-1.80, 0.95, PI - 0.5), (4.42, -1.55, -0.6), (-0.72, 2.62, 3.9)] { let m = mensch(mut r)
+        f.gaeste.push(Gast { steht: true, x, z: -y, y: zd, th: th + (r.neu() - 0.5) * 0.3, m }) }
     let m = mensch(mut r)
-    f.gaeste.push(Gast { steht: true, x: bx - 0.15, z: 0.5, y: zd, th: 0.1, m })
+    f.gaeste.push(Gast { steht: true, x: -3.78, z: 0.35, y: zd, th: 0.1, m })
     f.rnd = r
     f.spuren_neu()
     f.strasse(w)

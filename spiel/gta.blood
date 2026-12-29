@@ -1337,7 +1337,7 @@ pub fn Spiel.gta_zeichne(mut s: Spiel) needs { W } {
     for k in s.gta.kisten { if hypot(k.x - C.x, k.z - C.z) < 420.0 { s.flotte.dazu1(s.flotte.kiste, m4trs(v3(k.x, s.see.hoehe(k.x, k.z, T) * 0.8 + 0.05, k.z), qxyz(0.06 * sin(T * 1.3 + k.th), k.th + T * 0.15, 0.06 * sin(T * 1.7 + k.th)), v3(1.25, 1.25, 1.25))) } }
     for r in s.gta.rampen { if hypot(r.x - C.x, r.z - C.z) < 1200.0 { s.flotte.dazu1(s.flotte.rampe, m4tq(v3(r.x, 0.05 * sin(T + r.x), r.z), qy(r.th))) } }
     if s.gta.sz.da && s.gta.sz.opfer == 1 { let m = s.gta.sz.fahrer
-        s.flotte.dazu(s.flotte.gs[2], m4tq(s.gta.sz.op, qyzx(0.0, s.gta.sz.oth, s.gta.sz.kipp)), m.hemd, m.haar, m.hose, [0.0; 4], 0.0) }
+        s.flotte.dazu(s.flotte.gs[wer_ist(m) * 6 + 2], m4tq(s.gta.sz.op, qyzx(0.0, s.gta.sz.oth, s.gta.sz.kipp)), m.hemd, m.haar, m.hose, [0.0; 4], 0.0) }
     // eigenes Elektroboot treibt herrenlos
     if s.b.typ != 0 { s.eigen.boot_an = false
         if s.gta.eigen != NIX { let e = s.flotte.liste[s.gta.eigen]

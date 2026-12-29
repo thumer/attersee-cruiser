@@ -31,6 +31,8 @@ Dieser Zweig (`hyperreal`) macht aus dem Browserspiel ein natives Windows-Spiel 
 | `pc/ui/` | Bedienoberfläche über dem Bild |
 | `pc/werkzeug/` | Erzeugung der Daten |
 
+**Modelle neu bauen** (Blender, je wenige Sekunden): `pc/werkzeug/bar.py` (Sail-in-Bar), `gaeste.py` (Menschen auf Bar und Booten, Körper aus den Human Base Meshes, CC0) und `schwan.py` (Schwanenfamilie) schreiben je eine GLB, `tools/glb_tausch.py` setzt sie in `app/assets/orte.glb` ein. `haende.py` und danach `kragen.py` erneuern Haut und Hemdkragen der Spielfigur, `tools/becher.py` die Chrombecher im Boot.
+
 Alles Weitere zu Steuerung, GTA-Modus und Quellen gilt für beide Fassungen und steht unten.
 
 ---

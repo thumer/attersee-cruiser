@@ -7,7 +7,7 @@ public static class Stoffe
     static int Klasse(string n)
     {
         bool H(params string[] t) => t.Any(n.Contains); if (n.StartsWith("e:")) { if (H("rumpf_schwarz", "gelcoat", "antifouling", "heck_acryl")) return 1; if (H("antirutsch")) return 2; if (H("leder_")) return 3; if (H("hemd", "stoff", "plane")) return 4; if (H("jeans")) return 5; if (H("haut", "kopf_")) return 6; if (H("haar", "bart", "brauen", "wimpern")) return 7; if (H("edelstahl", "alu", "schrift_silber")) return 8; if (H("gummi", "eva", "keder", "kunststoff", "fender", "buegel", "lenkrad", "radio_seite", "matte")) return 9; if (H("kork")) return 10; if (H("teppich")) return 11; return 0; }
-        if (H("rumpf", "lack", "weiss", "schwan")) return 1; if (H("plane", "segel", "schirm", "hemd", "hose", "banner")) return 4; if (H("haut")) return 6; if (H("haar")) return 7; if (H("stahl", "chrom", "alumin", "eisen")) return 8; if (H("gummi", "schlauch")) return 9; if (H("teak", "holz", "pfahl", "schindelwand")) return 10; if (H("stein", "quader", "kies", "backstein", "pflaster")) return 13; if (H("ziegel", "dach", "schindel")) return 14; if (H("putz")) return 15; if (H("beton")) return 16; return 0;
+        if (H("gasthaut")) return 20; if (H("gefieder")) return 21; if (H("schnabel", "schwan")) return 0; if (H("gastauge", "gastiris")) return 0; if (H("rost")) return 17; if (H("filz")) return 18; if (H("pvc_")) return 19; if (H("etikett", "papier", "geflecht", "rattan", "glasschrift", "schale_")) return 0; if (H("siebdruck", "kunststoff")) return 9; if (H("rumpf", "lack", "weiss", "schwan") && !H("gummi", "schirm")) return 1; if (H("plane", "segel", "schirm", "hemd", "hose", "banner")) return 4; if (H("haut")) return 6; if (H("haar")) return 7; if (H("stahl", "chrom", "alumin", "eisen")) return 8; if (H("gummi", "schlauch")) return 9; if (H("teak", "holz", "pfahl", "schindelwand")) return 10; if (H("stein", "quader", "kies", "backstein", "pflaster")) return 13; if (H("ziegel", "dach", "schindel")) return 14; if (H("putz")) return 15; if (H("beton")) return 16; return 0;
     }
     public static float[] Tabelle(ReadOnlySpan<byte> roh, List<string> namen)
     {
@@ -28,6 +28,7 @@ public static class Stoffe
                 case "e:lcd": s[11] = .06f; break;
             }
             if (t is "e:hemd_weiss" or "e:jeans" or "e:jeans_hell" or "f:hemd" or "f:hose") s[17] = 1; if (t is "e:kopf_gesicht" or "e:kopf_nacken") s[17] = 1;
+            if (t.StartsWith("f:schirm_")) s[18] = t == "f:schirm_navy" ? .45f : .4f; if (t.StartsWith("f:segel_")) s[18] = .35f; if (t.StartsWith("f:flasche_") || t is "f:schwanauge" or "f:saft" or "f:gastauge" or "f:gastiris") { s[5] = 1; s[6] = .03f; }
             if (k == 1 && !t.StartsWith("e:")) { s[5] = 1; s[6] = .06f; s[3] = Math.Max(s[3], .4f); }
         }
         return z;
