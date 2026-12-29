@@ -1,8 +1,10 @@
 <img src="app/icon-192.png" width="96" align="right" alt="">
 
-# Attersee Cruiser
+# Attersee Cruiser, Blood-Fassung
 
 **Leinen los. Der See gehört dir.**
+
+Dieser Zweig (`blood-wasm`) ist das ganze Spiel noch einmal, neu geschrieben in [Blood](https://blood-lang.org) und nach WebAssembly übersetzt: Spielablauf, Fahrphysik, Verkehr, GTA-Modus, Grafik und Klang. Kein three.js, kein Bundler. JavaScript ist nur noch eine dünne Schicht zum Browser (`app/wirt.js`). Das Original mit three.js liegt auf `main`.
 
 Mit dem Elektroboot über den echten Attersee, direkt im Browser. Gelände, Ufer, Orte und Wälder stammen aus amtlichen Geodaten, Wetter und Uhrzeit stellst du selbst ein. Den Startort wählst du im Hauptmenü, von der schwimmenden Bar vor Attersee über Schloss Litzlberg bis Unterach. Unterwegs sind 18 Bootsarten, vom Tretboot bis zum Ausflugsschiff. Wer sie rammt, sieht es am Rumpf. Auf dem Handy spielt es sich wie mit einem Controller, installiert läuft es auch ohne Netz.
 
@@ -48,20 +50,35 @@ Beim ersten Start werden rund 45 MB für den Betrieb ohne Netz gespeichert (am P
 
 ## Entwickeln
 
-Kein Bundler, keine Abhängigkeiten. `app/` ist die ganze Anwendung.
+| Ordner | Inhalt |
+|---|---|
+| `spiel/` | das Spiel in Blood, wird zu `app/cruiser.wasm` |
+| `klang/` | Geräusche und Radio in Blood, laufen im Audio-Faden, werden zu `app/klang.wasm` |
+| `app/` | die fertige Anwendung. `wirt.js` reicht WebGL, Laden, Eingabe und Ton durch, `klang-werk.js` ist der Audio-Faden |
+| `tools/` | Bauen, Server, Prüfstand |
+
+Gebaut wird mit Blood 0.0.26 und LLVM 23 (`clang` und `wasm-ld`), beide müssen im `PATH` liegen:
 
 ```
+bash tools/bau.sh alles
 python tools/build.py
 python tools/server.py
 ```
 
-Dann `http://localhost:8124` öffnen. Nützliche Parameter: `?mobil` zeigt die Handy-Oberfläche am PC, `?sw` schaltet den Offline-Speicher lokal ein.
+Die gebauten `.wasm`-Dateien liegen im Repository, darum reicht zum Ausprobieren der Server. Dann `http://localhost:8124` öffnen. Nützliche Parameter: `?mobil` zeigt die Handy-Oberfläche am PC, `?sw` schaltet den Offline-Speicher lokal ein, `?fest` hält die Auflösung fest.
 
-`tools/icon/icon.py` erzeugt alle Symbole aus `icon.svg`.
+## Messen
+
+`tools/mess.py` startet ein eigenes Edge und misst beide Fassungen mit derselben Methode:
+
+```
+python tools/mess.py http://localhost:8124/ blood takt
+python tools/mess.py http://localhost:8124/ blood mobil drossel takt
+```
 
 ## Veröffentlichen
 
-Einmalig richtet `tools/azure-einrichten.sh` die Web-App, das Deployer-Konto und die GitHub-Secrets ein. Danach gilt: Jeder Push auf `main` baut das Spiel und lädt es über GitHub Actions in eine Azure Static Web App (siehe `.github/workflows/deploy.yml`). Die Anmeldung läuft über OpenID Connect, es liegt kein Azure-Passwort im Repository.
+Jeder Push auf `blood-wasm` lädt das Spiel in eine eigene Azure Static Web App (`.github/workflows/deploy-blood.yml`). Das Original auf `main` bleibt davon unberührt.
 
 ## Quellen
 
@@ -69,7 +86,7 @@ Einmalig richtet `tools/azure-einrichten.sh` die Web-App, das Deployer-Konto und
 - Luftbild und Uferbilder: © [basemap.at](https://basemap.at) (CC BY 4.0)
 - Ufer, Gebäude, Stege: © [OpenStreetMap](https://www.openstreetmap.org/copyright)-Mitwirkende (ODbL)
 - Bäume, Sträucher und Oberflächen (Putz, Ziegel, Holz, Fels): [Poly Haven](https://polyhaven.com) (CC0)
-- Grafik: [three.js](https://threejs.org) (MIT, siehe `app/lib/three-LICENSE.txt`)
+- Grafik: eigener Renderer in Blood. Licht- und Materialformeln folgen [three.js](https://threejs.org) (MIT, siehe `app/lib/three-LICENSE.txt`)
 - Spielfigur: [ICT-FaceKit](https://github.com/USC-ICT/ICT-FaceKit) (MIT, siehe `app/lib/ICT-FaceKit-LICENSE.txt`) für die Kopfform, Human Base Meshes von Blender Studio (CC0) für den Körper. Das Gesicht des Kapitäns ist mit Einverständnis nach einer echten Person gestaltet.
 
 Ein privates Fanprojekt, ohne Verbindung zu einem Bootshersteller. Der GTA-Modus ist eine Parodie ohne Verbindung zu Rockstar Games.

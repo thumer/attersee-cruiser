@@ -1,0 +1,118 @@
+// Himmel, Sonnenstand, Wetterfarben, Umgebungslicht. Achsen: x = Ost, y = oben, z = Sueden
+namespace cruiser
+
+const HIMMEL_VS: str = r#"
+out vec3 vD; void main(){ vec2 p = vec2(gl_VertexID == 1 ? 3. : -1., gl_VertexID == 2 ? 3. : -1.); vD = vec3(p.x*kBild.z, p.y*kBild.w, -1.)*mat3(uV); gl_Position = vec4(p, 1., 1.); }
+"#
+const HIMMEL_FS: str = r#"
+in vec3 vD; void main(){ vec3 d = normalize(vD); vec3 e = vec3(d.x, max(d.y, .001), d.z); vec3 c = himmelBasis(e); vec4 w = wolken(e); c = mix(c, w.rgb, w.a); c = mix(c, uHorizont*.80+uZenit*.2, clamp(uDecke-1., 0., 1.)*.75); if (d.y > 0.) c += uSonnenfarbe*smoothstep(.99994, .99998, dot(d, uSonne))*30.*(1.-w.a);
+  if (uNacht > .01 && d.y > 0.) { vec3 A = abs(d); float ax = max(A.x, max(A.y, A.z)); vec2 g = ax == A.y ? d.xz/d.y : ax == A.x ? d.yz/A.x+vec2(3.7, sign(d.x)*5.3) : d.xy/A.z+vec2(sign(d.z)*8.1, 2.9); float px = max(length(fwidth(d)), 1e-5), st = 0.; vec3 fb = vec3(0.); for (int k = 0; k < 2; k++) { float n = k == 0 ? 34. : 85.; vec2 z = floor(g*n), r = fract(sin(vec2(dot(z, vec2(127.1, 311.7)), dot(z, vec2(269.5, 183.3))))*43758.5453); float h = fract(sin(dot(z, vec2(41.3, 289.1)))*24634.63); vec2 o = (fract(g*n)-.15-.7*r)/n; float gr = max(px*.85, .0006), l = pow(h, 7.)*(k == 0 ? 1.5 : .5); fb += mix(vec3(1., .82, .62), vec3(.72, .84, 1.), r.x)*l*exp(-dot(o, o)/(gr*gr)); } c += fb*uNacht*smoothstep(.02, .35, d.y)*pow(1.-w.a, 3.); } gl_FragColor = vec4(c, 1.); }
+"#
+/// Umgebung fuer Spiegelungen am Boot: Himmel, dunkles Wasser, Ufersaum; je Wuerfelseite ein Durchgang
+const G_WUERFEL: str = r#"
+in vec2 vUv; uniform int uSeite; vec3 richtung(vec2 q){ vec2 p = q*2.-1.; return normalize(uSeite == 0 ? vec3(1., -p.y, -p.x) : uSeite == 1 ? vec3(-1., -p.y, p.x) : uSeite == 2 ? vec3(p.x, 1., p.y) : uSeite == 3 ? vec3(p.x, -1., -p.y) : uSeite == 4 ? vec3(p.x, -p.y, 1.) : vec3(-p.x, -p.y, -1.)); }
+"#
+const ENV_FS: str = r#"
+uniform vec3 uTief; void main(){ vec3 d = richtung(vUv), c; float l = max(length(d.xz), 1e-4), y = d.y/l*48., a = atan(d.z, d.x); a += a < 0. ? 6.2831853 : 0.; float h = max(.5, 1.6+1.5*sin(a*3.+1.)*sin(a*2.)+.7*sin(a*11.));
+  if (y > -1.3 && y < h) c = uHorizont*vec3(.18, .20, .17); else if (d.y < 0.) { float F = .02+.98*pow(1.-abs(d.y), 5.); c = mix(uTief, himmel(normalize(vec3(d.x, abs(d.y)+.12, d.z))), F*.8); } else c = himmel(vec3(d.x, max(d.y, .001), d.z)); gl_FragColor = vec4(min(c, vec3(40.)), 1.); }
+"#
+/// Vorfiltern nach GGX: Stufe -> Rauheit wie umgebung() in G_PBR
+const FILTER_FS: str = r#"
+uniform samplerCube uQuelle; uniform float uRau, uGr; void main(){ vec3 N = richtung(vUv); if (uRau < .01) { gl_FragColor = textureLod(uQuelle, N, 0.); return; } vec3 h = abs(N.y) < .99 ? vec3(0., 1., 0.) : vec3(1., 0., 0.), X = normalize(cross(h, N)), Y = cross(N, X); float a = uRau*uRau, a2 = a*a, w = 0.; vec3 c = vec3(0.); const int n = 96;
+  for (int i = 0; i < n; i++) { uint b = uint(i); b = (b << 16u) | (b >> 16u); b = ((b & 0x55555555u) << 1u) | ((b & 0xAAAAAAAAu) >> 1u); b = ((b & 0x33333333u) << 2u) | ((b & 0xCCCCCCCCu) >> 2u); b = ((b & 0x0F0F0F0Fu) << 4u) | ((b & 0xF0F0F0F0u) >> 4u); b = ((b & 0x00FF00FFu) << 8u) | ((b & 0xFF00FF00u) >> 8u); vec2 u = vec2((float(i)+.5)/float(n), float(b)*2.3283064365386963e-10);
+    float ct = sqrt((1.-u.y)/(1.+(a2-1.)*u.y)), st = sqrt(1.-ct*ct), p = u.x*6.2831853; vec3 H = X*(cos(p)*st)+Y*(sin(p)*st)+N*ct, L = reflect(-N, H); float nl = dot(N, L); if (nl > 0.) { float d = ct*ct*(a2-1.)+1., pdf = a2/(3.14159*d*d)*.25, sa = 1./(float(n)*pdf+1e-4), lod = max(0., .5*log2(sa*6.*uGr*uGr/12.566)+1.); c += textureLod(uQuelle, L, lod).rgb*nl; w += nl; } } gl_FragColor = vec4(c/w, 1.); }
+"#
+const IRR_FS: str = r#"
+uniform samplerCube uQuelle; void main(){ vec3 N = richtung(vUv), h = abs(N.y) < .99 ? vec3(0., 1., 0.) : vec3(1., 0., 0.), X = normalize(cross(h, N)), Y = cross(N, X), c = vec3(0.); for (int i = 0; i < 24; i++) for (int k = 0; k < 8; k++) { float p = (float(i)+.5*float(k&1))/24.*6.2831853, u = (float(k)+.5)/8., st = sqrt(u), ct = sqrt(1.-u); c += textureLod(uQuelle, X*(cos(p)*st)+Y*(sin(p)*st)+N*ct, 4.).rgb; } gl_FragColor = vec4(c/192., 1.); }
+"#
+pub const ENVGR: u32 = 256
+
+pub struct Himmel { sonne: V3 = V3 { y: 1.0 }, farbe: V3 = V3 {}, zenit: V3 = V3 {}, horizont: V3 = V3 {}, glanz: V3 = V3 {}, decke: f64 = 0.8, bed: f64 = 0.0, drehung: f64 = 0.0, nacht: f64 = 0.0, el: f64 = 0.0, az: f64 = 0.0, tag: f64 = 1.0,
+    p: u32 = 0, p_env: u32 = 0, p_filter: u32 = 0, p_irr: u32 = 0, l_seite: [i32; 3] = [0; 3], l_tief: i32 = 0, l_rau: i32 = 0, l_gr: i32 = 0, roh: u32 = 0, env: u32 = 0, irr: u32 = 0, fbo: u32 = 0 }
+
+pub fn himmel_neu() -> Himmel needs { G } {
+    let h = Himmel {}
+    h.p = shader("", [HIMMEL_VS], [G_HIMMEL, HIMMEL_FS])
+    h.p_env = shader("", [G_VOLL], [G_HIMMEL, G_WUERFEL, ENV_FS])
+    h.p_filter = shader("", [G_VOLL], [G_WUERFEL, FILTER_FS])
+    h.p_irr = shader("", [G_VOLL], [G_WUERFEL, IRR_FS])
+    h.roh = G.tex(TEXW, RAND, LINMIP, LIN, 1)
+    G.tex_speicher(TEXW, h.roh, 9, RGBA16F, ENVGR, ENVGR)
+    h.env = G.tex(TEXW, RAND, LINMIP, LIN, 1)
+    G.tex_speicher(TEXW, h.env, 6, RGBA16F, ENVGR, ENVGR)
+    h.irr = G.tex(TEXW, RAND, LIN, LIN, 1)
+    G.tex_speicher(TEXW, h.irr, 1, RGBA16F, 16, 16)
+    h.fbo = G.fbo()
+    h
+}
+pub fn Himmel.verdrahte(mut h: Himmel) needs { G } {
+    for p in [h.p, h.p_env, h.p_filter, h.p_irr] { verdrahte(p) }
+    h.l_seite = [G.ort(h.p_env, "uSeite"), G.ort(h.p_filter, "uSeite"), G.ort(h.p_irr, "uSeite")]
+    h.l_tief = G.ort(h.p_env, "uTief")
+    h.l_rau = G.ort(h.p_filter, "uRau")
+    h.l_gr = G.ort(h.p_filter, "uGr")
+}
+/// stunde: Ortszeit (Sommerzeit)
+pub fn sonne(stunde: f64) -> (f64, f64, V3) {
+    let la = 47.9 * PI / 180.0
+    let de = 23.44 * PI / 180.0 * sin(2.0 * PI * (172.0 - 81.0) / 365.0)
+    let ha = (stunde - 2.0 + 13.55 / 15.0 - 12.0) * 15.0 * PI / 180.0
+    let el = std.f64.asin(sin(la) * sin(de) + cos(la) * cos(de) * cos(ha))
+    let az = atan2(-sin(ha), std.f64.tan(de) * cos(la) - sin(la) * cos(ha))
+    (el, az, v3(sin(az) * cos(el), sin(el), -cos(az) * cos(el)))
+}
+/// Farben fuer Uhrzeit und Bewoelkung (die Umgebung wird getrennt gebacken, weil sie den Szenenblock braucht)
+pub fn Himmel.setze(mut h: Himmel, stunde: f64, decke: f64) {
+    let (el, az, v) = sonne(stunde)
+    let e = el * 180.0 / PI
+    let tag = sm(-7.0, 14.0, e)
+    let warm = 1.0 - sm(2.0, 24.0, e)
+    let bed = k01(decke - 1.0)
+    h.el = e
+    h.az = az
+    let zen = v3(0.006, 0.011, 0.030).zu(v3(0.030, 0.055, 0.15).zu(v3(0.085, 0.150, 0.33), sm(-5.0, 4.0, e)).zu(v3(0.060, 0.165, 0.50), 1.0 - warm), tag)
+    let hor = v3(0.010, 0.016, 0.032).zu(v3(0.20, 0.22, 0.34).zu(v3(0.60, 0.43, 0.36), sm(-6.0, 3.0, e)).zu(v3(0.40, 0.57, 0.80), sm(0.0, 16.0, e)), sm(-11.0, 4.0, e))
+    hor = hor.zu(v3(hor.x * 0.55, hor.x * 0.58, hor.x * 0.62), bed * 0.8)
+    zen = zen.zu(v3(0.30 * tag, 0.34 * tag, 0.40 * tag), bed * 0.8)
+    let st = sm(-1.5, 9.0, e) * (1.0 - bed * 0.86)
+    let sf = v3(1.0, 0.42, 0.16).zu(v3(1.0, 0.93, 0.82), sm(0.0, 26.0, e)).mal(3.4 * st)
+    h.zenit = zen
+    h.horizont = hor
+    h.farbe = v3(max(sf.x, 0.02 * hor.x), max(sf.y, 0.02 * hor.y), max(sf.z, 0.02 * hor.z))
+    h.glanz = v3(1.0, 0.45, 0.18).zu(v3(1.0, 0.92, 0.78), sm(0.0, 26.0, e)).mal(sm(-6.0, 4.0, e) * (1.0 - bed * 0.8) * mix(0.75, 0.5, sm(0.0, 30.0, e)))
+    h.sonne = v
+    h.decke = decke
+    h.bed = bed
+    h.nacht = 1.0 - sm(-12.0, -3.0, e)
+    h.drehung = 0.745 - az / (2.0 * PI)
+    h.tag = tag
+}
+/// Umgebungswuerfel neu berechnen; der Szenenblock mit den Himmelsfarben muss gebunden sein
+pub fn Himmel.backe(h: Himmel) needs { G } {
+    G.aus(TTEST)
+    G.aus(MISCH)
+    G.nutze(h.p_env)
+    G.f3(h.l_tief, 0.016 * h.tag + 0.002, 0.105 * h.tag + 0.003, 0.110 * h.tag + 0.005)
+    G.sicht(0, 0, ENVGR, ENVGR)
+    for i in 0u32..6 { G.fbo_tex(h.fbo, FARBE0, WX + i, h.roh, 0)
+        G.i1(h.l_seite[0], i.to_i32())
+        G.felder(DREI, 0, 3) }
+    G.tex_mips(TEXW, h.roh)
+    G.nutze(h.p_filter)
+    G.tex_an(0, TEXW, h.roh)
+    G.f1(h.l_gr, ENVGR.to_f64())
+    for s in 0u32..6 {
+        let r = (1.7 - sqrt(max(0.0, 2.89 - 2.8 * s.to_f64() / 5.0))) / 1.4
+        G.f1(h.l_rau, r)
+        G.sicht(0, 0, ENVGR >> s, ENVGR >> s)
+        for i in 0u32..6 { G.fbo_tex(h.fbo, FARBE0, WX + i, h.env, s)
+            G.i1(h.l_seite[1], i.to_i32())
+            G.felder(DREI, 0, 3) }
+    }
+    G.nutze(h.p_irr)
+    G.sicht(0, 0, 16, 16)
+    for i in 0u32..6 { G.fbo_tex(h.fbo, FARBE0, WX + i, h.irr, 0)
+        G.i1(h.l_seite[2], i.to_i32())
+        G.felder(DREI, 0, 3) }
+    G.an(TTEST)
+}

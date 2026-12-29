@@ -1,0 +1,671 @@
+// Bedienung: Tasten, Stick, Controller, Menue, Hilfe, Anzeige, Karte, Kamera
+namespace cruiser
+
+pub struct Menu { offen: bool = true, lief: bool = false, t: f64 = 0.0, w0: f64 = 1.75, modus: u64 = 0, ort: u64 = 0, gewaehlt: bool = false, quer: bool = false, laeuft: bool = false, gta_da: bool = false, gta_laedt: bool = false }
+/// Blick des Spielers
+pub struct Sicht { sicht: bool = false, gier: f64 = 0.0, nick: f64 = 0.20, weit: f64 = 9.5, ruhe: f64 = 9.0, kurs: f64 = 0.0, kurs_da: bool = false, ruettel: f64 = 0.0 }
+pub struct Hilfe { offen: bool = false, pad: bool = true }
+/// Bildschirmtasten und Stick
+pub struct Hand { x: f64 = 0.0, y: f64 = 0.0, gas: bool = false, bremse: bool = false, turbo: bool = false, fest: bool = false, zuletzt: f64 = -9.0, pad: [f64; 24] = [0.0; 24], alt: [bool; 17] = [false; 17] }
+@derive(Copy)
+pub struct Wecker { bis: f64, was: u64, a: f64, b: f64 }
+pub struct Startort { n: str, u: str, x: f64 = 0.0, z: f64 = 0.0, th: f64 = 0.0, w: f64 = 1.7, da: bool = false }
+
+pub const U_SCHLEPP: u64 = 1
+pub const U_BLENDE: u64 = 2
+pub const U_NEUSTART: u64 = 3
+pub const U_GAST: u64 = 4
+pub const U_KANONE: u64 = 5
+pub const U_HILFE: u64 = 6
+pub const T_UM: u64 = 9
+const CODES: [str; 10] = ["KeyW", "ArrowUp", "KeyS", "ArrowDown", "KeyA", "ArrowLeft", "KeyD", "ArrowRight", "Space", "ShiftLeft"]
+
+pub fn an01(b: bool) -> u32 { if b { 1 } else { 0 } }
+pub fn janein(b: bool) -> str { if b { "true" } else { "false" } }
+/// Zahl mit n Nachkommastellen
+pub fn fest(x: f64, n: u64) -> str {
+    let m: u64 = 1
+    for i in 0..n { m *= 10 }
+    let r = floor(abs(x) * m.to_f64() + 0.5).to_u64()
+    let t: str = if x < 0.0 && r > 0 { "-" } else { "" }
+    t.push_u64(r / m)
+    if n > 0 { t.push(".")
+        let k = m / 10
+        let b = r % m
+        while k > 0 { t.push_u64(b / k % 10)
+            k /= 10 } }
+    t
+}
+pub fn zwei(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+/// Betrag mit Tausendertrennung wie in Oesterreich ueblich
+pub fn tausend(x: f64) -> str { let n = max(0.0, floor(x + 0.5)).to_u64()
+    if n < 1000 { return "$n" }
+    let r = n % 1000
+    let q = if r < 10 { "00$r" } else if r < 100 { "0$r" } else { "$r" }
+    "${tausend((n / 1000).to_f64())}\u{a0}$q" }
+
+pub fn Spiel.spaeter(mut s: Spiel, sek: f64, was: u64, a: f64, b: f64) { s.wecker.push(Wecker { bis: s.uhr + sek, was, a, b }) }
+fn Spiel.uhren(mut s: Spiel, dt: f64) needs { G, W, Ton } {
+    s.uhr += dt
+    if s.meld_bis > 0.0 && s.uhr > s.meld_bis { s.meld_bis = 0.0
+        W.stil("meldung", "opacity", "0") }
+    let i: u64 = 0
+    while i < s.wecker.len() { let w = s.wecker[i]
+        if w.bis > s.uhr { i += 1
+            continue }
+        let _ = try s.wecker.remove(i)
+        if w.was == U_SCHLEPP { s.figur_modus(0)
+            s.ort(BAR_X + 16.0, BAR_Z + 20.0, 2.34)
+            s.repariere()
+            s.schlepp = false
+            W.klasse("blende", "zu", 0) }
+        else if w.was == U_BLENDE { if s.gta.an { W.klasse("blende", "zu", 1) } }
+        else if w.was == U_NEUSTART { s.gta_neustart(w.a == 1.0) }
+        else if w.was == U_GAST { s.gta_gast(w.a, w.b) }
+        else if w.was == U_KANONE { s.melde("Hupen feuert die Kanonen.") }
+        else if w.was == U_HILFE { s.hilfe_auf() } }
+}
+
+// ---------- Einstellungen
+pub fn Spiel.lies_einst(mut s: Spiel, d: [u8]) { if (try std.json.Value.parse_bytes(d)).ok() is .Some(j) {
+    s.e.zeit = klemm(jf(j, "zeit", 14.6), 4.5, 22.5)
+    s.e.wolke = klemm(jf(j, "wolke", 0.55), 0.0, 2.0)
+    s.e.wind = klemm(jf(j, "wind", 0.5), 0.0, 1.4)
+    s.e.regen = klemm(jf(j, "regen", 0.0), 0.0, 1.0)
+    s.e.motor = ju(j, "motor", 1) % 3
+    s.e.plane = jb(j, "plane", false)
+    s.e.fender = jb(j, "fender", false)
+    s.e.bimini = jb(j, "bimini", false)
+    s.e.ton = jb(j, "ton", true)
+    s.e.lauf = jb(j, "lauf", false) } }
+fn jb(v: std.json.Value, k: str, sonst: bool) -> bool { if v.get_view(k) is .Some(x) { x.as_bool() ?? sonst } else { sonst } }
+fn Spiel.merke(s: Spiel) needs { W } {
+    let e = "{\"zeit\":${fest(s.e.zeit, 3)},\"wolke\":${fest(s.e.wolke, 3)},\"wind\":${fest(s.e.wind, 3)},\"regen\":${fest(s.e.regen, 3)},\"motor\":${s.e.motor},"
+    let f = "\"plane\":${janein(s.e.plane)},\"fender\":${janein(s.e.fender)},\"bimini\":${janein(s.e.bimini)},\"ton\":${janein(s.e.ton)},\"lauf\":${janein(s.e.lauf)}}"
+    e.push(f)
+    W.merke("attersee-cruiser", e) }
+pub fn Spiel.teile_setzen(mut s: Spiel) needs { W } {
+    let p = s.e.plane
+    s.eigen.zeige("opt_plane", p)
+    s.eigen.zeige("ohne_plane", !p)
+    s.eigen.zeige("opt_fender", s.e.fender)
+    s.eigen.zeige("opt_bimini", s.e.bimini && !p)
+    s.eigen.zeige("opt_bimini_rolle", !s.e.bimini && !p)
+    s.eigen.zeige("opt_tisch", false)
+    s.corona.an = !p
+    if p { s.corona.stopp() }
+    if s.f.modus == 0 { s.eigen.figur_an = !p || s.b.typ != 0 }
+    for (id, an) in [("bPlane", p), ("mPlane", p), ("bFender", s.e.fender), ("mFender", s.e.fender), ("bBimini", s.e.bimini), ("mBimini", s.e.bimini), ("bZeitlauf", s.e.lauf)] { W.klasse(id, "an", an01(an)) }
+    W.text("tMotor", MOTORNAME[s.e.motor])
+    W.text("mMotor", MOTORNAME[s.e.motor])
+    W.text("bTon", if s.e.ton { "Ton an" } else { "Ton aus" })
+    s.merke()
+}
+pub fn Spiel.wetter(mut s: Spiel) needs { W } {
+    let e = s.e
+    W.wert("rZeit", e.zeit)
+    W.wert("rWolke", e.wolke)
+    W.wert("rWind", e.wind)
+    W.wert("rRegen", e.regen)
+    W.text("tZeit", "${e.zeit.to_u64()}:${zwei(((e.zeit - floor(e.zeit)) * 60.0).to_u64())}")
+    W.text("tWolke", if e.wolke < 0.15 { "wolkenlos" } else if e.wolke < 0.6 { "heiter" } else if e.wolke < 1.15 { "wolkig" } else { "bedeckt" })
+    W.text("tWind", if e.wind < 0.12 { "windstill" } else if e.wind < 0.45 { "leicht" } else if e.wind < 0.85 { "mäßig" } else { "stark" })
+    W.text("tRegen", if e.regen > 0.0 { "${fest(e.regen * 100.0, 0)} %" } else { "keiner" })
+    s.wetter_neu = true
+    s.merke()
+}
+/// 0 Boot, 1 gehen, 2 schwimmen, 3 Szene
+pub fn Spiel.figur_modus(mut s: Spiel, m: u64) needs { W } {
+    s.corona.stopp()
+    s.f.modus = m
+    s.clip_t = 0.0
+    s.eigen.figur_an = !(m == 0 && s.e.plane && s.b.typ == 0)
+    W.klasse("body", "fuss", an01(m != 0))
+    W.text("#pAus b", if m == 0 { "Raus" } else { "Boot" })
+    W.text("#pGas b", if m == 0 { "Gas" } else if m == 2 { "Vor" } else { "Laufen" })
+    W.stil("pBremse", "visibility", if m == 0 { "" } else { "hidden" })
+    s.hand.fest = false
+    W.klasse("pGas", "fest", 0)
+    W.text("tAus", if m == 0 { "Aussteigen" } else { "Einsteigen" })
+}
+fn Spiel.aussteigen(mut s: Spiel) needs { G, W, Ton } {
+    if s.menu.offen || (s.gta.an && s.gta_taste(3)) { return }
+    if s.f.modus == 0 {
+        if abs(s.b.U) > 1.6 { s.melde("Erst langsamer werden, dann aussteigen.")
+            return }
+        let (d, nx, nz) = s.welt.steg(s.b.x, s.b.z)
+        if d < 4.5 { s.f.x = s.b.x - nx * d
+            s.f.z = s.b.z - nz * d
+            s.f.y = s.tritt()
+            s.f.th = atan2(-nx, -nz)
+            s.figur_modus(1)
+            s.k.gier = 2.5
+            s.k.ruhe = 0.0 }
+        else { s.f.x = s.b.x - cos(s.b.th) * 3.9
+            s.f.z = s.b.z + sin(s.b.th) * 3.9
+            s.f.th = s.b.th + PI * 1.5
+            s.figur_modus(2) }
+        s.f.v = 0.0 }
+    else if hypot(s.f.x - s.b.x, s.f.z - s.b.z) < 5.5 { s.figur_modus(0) } else { s.melde("Zu weit weg vom Boot.") }
+}
+fn Spiel.trinken(mut s: Spiel) needs { G, W, Ton } {
+    if s.menu.offen { return }
+    if s.gta.an { let _ = s.gta_taste(0)
+        return }
+    if s.f.modus != 0 { s.melde("Das Corona steht im Boot.") }
+    else if s.e.plane { s.melde("Erst die Plane abnehmen.") }
+    else { let t = s.corona.trinke()
+        if t == 0 { return }
+        if t == 2 { s.melde("Kühle Flasche aus der Kühlbox. Prost!") } else { s.melde(einer(["Prost!", "Prost, Attersee!", "Zum Wohl!"])) }
+        if s.e.ton { Ton.spiele(17, 1.0, 0.0) } }
+}
+fn Spiel.kamera_wechsel(mut s: Spiel) needs { W } { s.k.sicht = !s.k.sicht
+    s.k.gier = 0.0
+    s.k.nick = if s.k.sicht { 0.06 } else { 0.20 }
+    W.klasse("bKam", "an", an01(s.k.sicht)) }
+fn Spiel.hupe(mut s: Spiel) needs { G, W, Ton } { if s.menu.offen || s.f.modus != 0 { return }
+    s.klang0(TYP[s.b.typ].hupe, 1.0)
+    if s.gta.an { let _ = s.gta_taste(2) } }
+/// Knoepfe und Tasten mit Namen
+fn Spiel.tun(mut s: Spiel, w: str) needs { G, W, Ton } {
+    if w == "kamera" { s.kamera_wechsel() }
+    else if w == "motor" { s.e.motor = (s.e.motor + 1) % 3
+        s.teile_setzen()
+        s.melde(MOTORNAME[s.e.motor]) }
+    else if w == "plane" { if s.gta.an { return }
+        if abs(s.b.U) > 0.8 { s.melde("Die Plane geht nur im Stand.")
+            return }
+        s.e.plane = !s.e.plane
+        if s.e.plane { s.e.bimini = false
+            if s.k.sicht { s.kamera_wechsel() }
+            s.melde("Plane ist drauf, der Motor ist gesperrt.") }
+        s.teile_setzen() }
+    else if w == "fender" { s.e.fender = !s.e.fender
+        s.teile_setzen() }
+    else if w == "bimini" { if s.e.plane { s.melde("Erst die Plane abnehmen.")
+            return }
+        s.e.bimini = !s.e.bimini
+        s.teile_setzen() }
+    else if w == "aus" { s.aussteigen() }
+    else if w == "trinken" { s.trinken() }
+    else if w == "wetter" { s.panel = !s.panel
+        W.klasse("panel", "auf", an01(s.panel)) }
+    else if w == "zu" { s.panel = false
+        W.klasse("panel", "auf", 0) }
+    else if w == "menu" { if s.menu.offen { if s.menu.lief { s.menu_zu(false) } } else { s.menu_auf() } }
+    else if w == "hilfe" { s.panel = false
+        W.klasse("panel", "auf", 0)
+        s.hilfe_auf() }
+    else if w == "hilfezu" { s.hilfe_zu() }
+    else if w == "ton" { s.e.ton = !s.e.ton
+        Ton.wach(an01(s.e.ton))
+        s.teile_setzen() }
+    else if w == "zeitlauf" { s.e.lauf = !s.e.lauf
+        s.teile_setzen() }
+    else if w == "vollbild" { W.tu("vollbild", 0.0) }
+    else if w == "los" { s.menu_los() }
+    else if w == "weiter" { s.menu_zu(false) }
+    else if w == "neu" { W.tu("neuladen", 0.0) }
+    else if w == "m_frei" { s.menu_modus(0) }
+    else if w == "m_gta" { s.menu_modus(1) }
+    else if w == "schoen" || w == "abend" || w == "sturm" {
+        let (z, o, i, r) = if w == "schoen" { (14.6f64, 0.75f64, 0.45f64, 0.0f64) } else if w == "abend" { (20.35f64, 0.7f64, 0.18f64, 0.0f64) } else { (16.5f64, 1.85f64, 1.15f64, 0.6f64) }
+        s.e.zeit = z
+        s.e.wolke = o
+        s.e.wind = i
+        s.e.regen = r
+        s.wetter() }
+    else if s.gta.an { if w == "molli" { let _ = s.gta_taste(0) }
+        else if w == "radio" { let _ = s.gta_taste(1) }
+        else if w == "hupe" { s.hupe() }
+        else if w == "kapern" { if s.greifbar() != NIX { s.aussteigen() } } }
+}
+
+// ---------- Hauptmenue
+fn Spiel.orte_setzen(mut s: Spiel) needs { W } {
+    for (n, u, x, z, th, w) in [("Sail-in-Bar", "Die schwimmende Bar bei Attersee", BAR_X + 59.0, BAR_Z + 81.0, 2.34f64, 1.75f64), ("Schloss Litzlberg", "Vor der Ufermauer der Schlossinsel", -2676.0, -4762.0, 1.57, 1.15), ("Badeplatz", "Kiesbucht am Ostufer", BAD_X - 46.0, BAD_Z + 14.0, 0.3, -0.35),
+        ("Seewalchen", "Nordende des Sees", 0.0, 0.0, 0.0, 99.0), ("Weyregg", "Ostufer, unter dem Gahberg", 0.0, 0.0, 0.0, 99.0), ("Nußdorf", "Westufer mit Blick zum Höllengebirge", 0.0, 0.0, 0.0, 99.0), ("Steinbach", "Unter dem Höllengebirge", 0.0, 0.0, 0.0, 99.0), ("Unterach", "Ganz im Süden", 0.0, 0.0, 0.0, 99.0),
+        ("Mitten am See", "Nur Wasser und Berge", -3300.0, 900.0, 4.5, 4.1)] { s.orte.push(Startort { n: n.clone(), u: u.clone(), x, z, th, w, da: w < 50.0 }) }
+    let t: str = ""
+    for o in s.orte { t.push("<button>${o.n}</button>") }
+    W.html("orte", t)
+}
+/// freies, tiefes Wasser vor einem Ort suchen
+fn Spiel.ort_suchen(mut s: Spiel, i: u64) {
+    if s.orte[i].da { return }
+    s.orte[i].da = true
+    s.orte[i].x = BAR_X + 59.0
+    s.orte[i].z = BAR_Z + 81.0
+    s.orte[i].th = 2.34
+    s.orte[i].w = 1.7
+    let k = NIX
+    for j in 0..s.welt.plaetze.len() { if !s.welt.plaetze[j].n.starts_with(s.orte[i].n) { continue }
+        let dorf = s.welt.plaetze[j].k == "town" || s.welt.plaetze[j].k == "village"
+        if k == NIX || dorf { k = j
+            if dorf { break } } }
+    if k == NIX { return }
+    let R: f64 = 60.0
+    while R < 1800.0 { let a: f64 = 0.0
+        while a < 6.28 { let x = s.welt.plaetze[k].x + cos(a) * R
+            let z = s.welt.plaetze[k].z + sin(a) * R
+            if s.welt.hoehe(x, z) < -4.0 && s.welt.steg_ab(x, z) > 25.0 && !s.welt.im_haus(x, z, 0.0) && s.welt.hoehe(x + cos(a) * 120.0, z + sin(a) * 120.0) < -6.0 {
+                s.orte[i].x = x + cos(a) * 45.0
+                s.orte[i].z = z + sin(a) * 45.0
+                s.orte[i].th = -a + 0.5
+                s.orte[i].w = PI - a
+                return }
+            a += 0.12 }
+        R += 30.0 }
+}
+pub fn Spiel.menu_ort(mut s: Spiel, i: u64, setzen: bool) needs { G, W } {
+    if i >= s.orte.len() { return }
+    s.menu.ort = i
+    for k in 0..s.orte.len() { W.attr("#orte button:nth-child(${k + 1})", "aria-pressed", janein(k == i)) }
+    s.ort_suchen(i)
+    W.text("ortinfo", s.orte[i].u)
+    if setzen { s.menu.gewaehlt = true
+        s.menu.t = 0.0
+        s.menu.w0 = s.orte[i].w
+        if s.f.modus != 0 { s.figur_modus(0) }
+        s.zum_ort()
+        s.b.y = 0.0
+        W.text("los", "Losfahren")
+        W.versteckt("weiter", 1) }
+}
+fn Spiel.zum_ort(mut s: Spiel) { let i = s.menu.ort
+    s.ort_suchen(i)
+    s.ort(s.orte[i].x, s.orte[i].z, s.orte[i].th)
+    s.repariere() }
+pub fn Spiel.menu_modus(mut s: Spiel, m: u64) needs { W } {
+    s.menu.modus = m
+    let g = m == 1
+    W.klasse("body", "gtamenu", an01(g))
+    W.attr("m_frei", "aria-pressed", janein(!g))
+    W.attr("m_gta", "aria-pressed", janein(g))
+    W.text("titel", if g { "Grand Theft Attersee" } else { "Attersee Cruiser" })
+    W.text("spruch", if g { "Der See gehört dir. Die anderen wissen es nur noch nicht." } else { "Leinen los. Der See gehört dir." })
+    W.text("stand", if g { if s.mobil { "Gas, Turbo, Molli werfen, Boote kapern: Fahr nah an ein Boot und tippe auf „Boot kapern“." } else { "W/S Gas, A/D lenken, Leertaste Turbo, Q Molli werfen, E Boot kapern, N Radio, H Hupe. Controller geht auch." } }
+        else if s.mobil { "Linker Daumen lenkt, rechter gibt Gas. Umschauen: über das Bild wischen." } else { "W/S Gas, A/D lenken, Leertaste Turbo, Maus ziehen zum Umschauen, V Kamera, Esc Menü. Controller geht auch." })
+    let zu = !s.menu.lief || s.menu.gewaehlt || g != s.gta.an
+    W.versteckt("weiter", an01(zu))
+    W.text("los", if s.menu.lief && !zu { "Neu starten" } else { "Losfahren" })
+}
+fn Spiel.menu_fertig(mut s: Spiel) needs { G, W, Ton } {
+    s.orte_setzen()
+    W.stil("balken", "display", "none")
+    W.klasse("start", "da", 1)
+    W.klasse("lade", "live", 1)
+    W.klasse("body", "immenu", 1)
+    s.menu_modus(0)
+    s.menu_ort(0, false)
+    if s.flags & 2 != 0 { s.menu_modus(1) }
+    if s.flags & 1 != 0 { s.menu_zu(true) }
+}
+fn Spiel.menu_los(mut s: Spiel) needs { G, W, Ton } {
+    if s.menu.laeuft { return }
+    if s.menu.modus == 1 && !s.menu.gta_da && s.neu_da { W.tu("neuladen", 1.0)
+        return }
+    s.menu.laeuft = true
+    W.tu("vollbild", 1.0)
+    Ton.start()
+    W.tu("wach", 0.0)
+    if s.menu.modus == 1 {
+        if !s.menu.gta_da { W.text("los", "Wird geladen …")
+            if !s.menu.gta_laedt { s.menu.gta_laedt = true
+                W.lade("assets/boote_gta.glb", 25) }
+            return }
+        s.gta_beginn() }
+    else { if s.gta.an { s.gta_stopp() }
+        if s.f.modus != 0 { s.figur_modus(0) }
+        s.zum_ort()
+        s.menu_zu(false) }
+    s.menu.laeuft = false
+}
+/// Bootspaket fuer den GTA-Modus ist da
+fn Spiel.gta_beginn(mut s: Spiel) needs { G, W, Ton } {
+    if s.gta.an { s.gta_stopp() }
+    if s.f.modus != 0 { s.figur_modus(0) }
+    s.zum_ort()
+    s.gta_los()
+    if s.flags & 4 == 0 { s.flags = s.flags | 4
+        W.merke("gta-hilfe", "1")
+        if s.flags & 1 == 0 { s.spaeter(0.05, U_HILFE, 0.0, 0.0) } }
+    s.menu.laeuft = false
+    s.menu_zu(false)
+}
+fn Spiel.menu_zu(mut s: Spiel, still: bool) needs { G, W, Ton } {
+    s.menu.offen = false
+    s.menu.lief = true
+    s.menu.gewaehlt = false
+    W.klasse("body", "immenu", 0)
+    W.klasse("body", "gta", an01(s.gta.an))
+    s.k.gier = 0.0
+    s.k.nick = 0.20
+    s.k.kurs_da = false
+    s.tasten = [false; 10]
+    W.tu("unscharf", 0.0)
+    if s.gta.an { s.gta_pause(false) }
+    if !still { Ton.start()
+        if s.mobil && s.kam.seite < 1.0 && !s.menu.quer { s.menu.quer = true
+            if !s.gta.an { s.melde("Quer gehalten siehst du mehr vom See.") } } }
+}
+fn Spiel.menu_auf(mut s: Spiel) needs { G, W, Ton } {
+    if s.menu.offen || s.menu.laeuft || s.f.modus == 3 { return }
+    s.panel = false
+    W.klasse("panel", "auf", 0)
+    s.hand.fest = false
+    W.klasse("pGas", "fest", 0)
+    s.menu.offen = true
+    s.menu.gewaehlt = false
+    s.menu.t = 0.0
+    s.menu.w0 = s.b.th + 2.5
+    W.klasse("body", "immenu", 1)
+    if s.gta.an { s.gta_pause(true) }
+    s.menu_modus(if s.gta.an { 1 } else { 0 })
+}
+
+// ---------- Steuerung zum Nachschlagen
+const TASTEN_GTA: [(str, str, str, str); 11] = [("Gas, Bremse", "W  S", "RT, LT", "Tasten rechts unten"), ("Lenken", "A  D", "linker Stick", "linker Daumen"), ("Turbo", "Leertaste", "A", "Turbo"), ("Molli werfen", "Q", "RB", "Molli"), ("Fremdes Boot kapern (nah heranfahren)", "E", "B", "„Boot kapern“ am Boot"), ("Ins Wasser springen, einsteigen", "E", "B", "Raus / Boot"), ("Umschauen und zielen", "Maus ziehen", "rechter Stick", "über das Bild wischen"), ("Radiosender", "N", "LB", "Radio"), ("Hupe (Piratenschiff: Kanonen)", "H", "rechten Stick drücken", "Hupe"), ("Kamera", "V", "Y", "Kamera"), ("Hauptmenü", "Esc", "Start", "Menü, dann Hauptmenü")]
+const TASTEN_FREI: [(str, str, str, str); 13] = [("Gas, Bremse", "W  S", "RT, LT", "Tasten rechts unten"), ("Lenken", "A  D", "linker Stick", "linker Daumen"), ("Turbo", "Leertaste", "A", "Turbo"), ("Aussteigen, einsteigen", "E", "B", "Raus / Boot"), ("Laufen, schnell schwimmen", "Umschalt", "", "Gas halten"), ("Umschauen", "Maus ziehen", "rechter Stick", "über das Bild wischen"), ("Corona trinken", "C", "Steuerkreuz oben", "Prost"), ("Kamera", "V", "Y", "Kamera"), ("Motor, Plane", "M  P", "X (Motor)", "Menü"), ("Fender, Sonnenschutz", "F  B", "RB, LB", "Menü"), ("Hupe", "H", "rechten Stick drücken", ""), ("Wetter und Uhrzeit", "T", "", "Menü"), ("Hauptmenü", "Esc", "Start", "Menü, dann Hauptmenü")]
+pub fn Spiel.hilfe_auf(mut s: Spiel) needs { G, W, Ton } {
+    if s.hilfe.offen { return }
+    s.hilfe.offen = true
+    s.hilfe.pad = true
+    let g = if s.menu.offen { s.menu.modus == 1 } else { s.gta.an }
+    let t: str = ""
+    if !s.mobil { t.push("<tr><th></th><th>Tastatur</th><th>Controller</th></tr>") }
+    let n: u64 = if g { 11 } else { 13 }
+    for i in 0..n { let (a, k, p, h) = if g { TASTEN_GTA[i] } else { TASTEN_FREI[i] }
+        if s.mobil { if h != "" { t.push("<tr><th>$a</th><td>$h</td></tr>") }
+            continue }
+        t.push("<tr><th>$a</th><td>")
+        for q in k.split("  ") { t.push("<kbd>$q</kbd>") }
+        t.push("</td><td>$p</td></tr>") }
+    W.html("#hilfe table", t)
+    if g { W.html("#hilfe .tipps", "<p>Der gelbe Kreis zeigt, wen dein nächster Molli trifft.</p><p>Dein Boot brennt oder ist kaputt? ${if s.mobil { "Tippe auf „Raus“" } else { "Drück E" }}, schwimm zu einem anderen Boot und kapere es.</p><p>Kisten im Wasser bringen Mollis, Leben und Reparatur. Der gelbe Pfeil zeigt zum Auftrag.</p><p>Sterne heißen: Die Seepolizei sucht dich. Fahr weit weg, dann vergisst sie dich.</p>") }
+    else { W.html("#hilfe .tipps", "<p>Beschädigt? Halt kurz an einem Steg, dann wird dein Boot repariert.</p><p>Tippe auf die Karte, um das Boot dorthin zu versetzen.</p>") }
+    W.text("#hilfe h2", if g { "Steuerung im GTA-Modus" } else { "Steuerung" })
+    W.versteckt("hilfe", 0)
+    s.tasten = [false; 10]
+    if !s.menu.offen && s.gta.an { s.gta_pause(true) }
+}
+fn Spiel.hilfe_zu(mut s: Spiel) needs { G, W, Ton } {
+    if !s.hilfe.offen { return }
+    s.hilfe.offen = false
+    W.versteckt("hilfe", 1)
+    W.tu("unscharf", 0.0)
+    if !s.menu.offen { if s.gta.an { s.gta_pause(false) }
+        Ton.start() }
+}
+
+// ---------- Eingabe zusammenfassen: (Gas, Lenkung)
+fn tot(v: f64) -> f64 { if abs(v) < 0.12 { 0.0 } else { v } }
+fn Spiel.eingabe(mut s: Spiel, dt: f64) -> (f64, f64) needs { G, W, Ton } {
+    let P = s.hand.pad
+    let da = P[0] > 0.0
+    if s.menu.offen { let a = da && (P[14] > 0.5 || P[5] > 0.5)
+        if a && !s.hand.alt[9] { s.hand.alt[9] = true
+            s.hand.alt[0] = true
+            s.menu_los() }
+        if da { s.hand.alt[9] = a }
+        s.b.tu = false
+        return (0.0, 0.0) }
+    let t = s.tasten
+    let boot = s.f.modus == 0
+    let g = (if t[0] || t[1] { 1.0 } else { 0.0 }) - (if t[2] || t[3] { 1.0 } else { 0.0 })
+    let l = (if t[4] || t[5] { 1.0 } else { 0.0 }) - (if t[6] || t[7] { 1.0 } else { 0.0 })
+    if s.mobil { l -= s.hand.x
+        g += if boot { (if s.hand.gas || s.hand.fest { 1.0f64 } else { 0.0 }) - (if s.hand.bremse { 1.4 } else { 0.0 }) } else { -s.hand.y + (if s.hand.gas && s.hand.y == 0.0 { 1.0 } else { 0.0 }) }
+        s.f.renn = s.hand.gas }
+    let tu = s.hand.turbo || t[8]
+    if da { if P[5] > 0.5 { tu = true }
+        l -= tot(P[1])
+        g += P[12] - P[11]
+        if !boot { g -= tot(P[2]) }
+        s.k.gier -= tot(P[3]) * dt * 2.4
+        s.k.nick = klemm(s.k.nick + tot(P[4]) * dt * 1.6, -0.9, 1.35)
+        if tot(P[3]) != 0.0 { s.k.ruhe = 0.0 }
+        for i in [3u64, 2, 1, 4, 5, 12, 9, 11] { let a = P[5 + i] > 0.5
+            let neu = a && !s.hand.alt[i]
+            s.hand.alt[i] = a
+            if !neu { continue }
+            if i == 3 { s.tun("kamera") } else if i == 2 { s.tun("motor") } else if i == 1 { s.aussteigen() }
+            else if i == 4 { s.tun(if s.gta.an { "radio" } else { "bimini" }) } else if i == 5 { s.tun(if s.gta.an { "molli" } else { "fender" }) }
+            else if i == 12 { s.trinken() } else if i == 9 { s.tun("menu") } else { s.hupe() } } }
+    s.b.tu = tu && !s.e.plane && s.f.modus == 0 && s.b.turbo > (if s.b.tu { 0.0 } else { 0.12 })
+    s.b.turbo = k01(s.b.turbo + (if s.b.tu { -dt / 6.0 } else { dt / 9.0 }))
+    if s.b.tu { g = max(g, 1.0) }
+    (klemm(g, -1.0, 1.0), klemm(l, -1.0, 1.0))
+}
+
+// ---------- Kamera
+pub fn Spiel.boot_q(s: Spiel) -> Q { qyzx(s.b.roll, s.b.th, s.b.nick) }
+fn Spiel.kamera(mut s: Spiel, dt: f64) needs { G, W } {
+    s.kam.seite = s.bild.w.to_f64() / s.bild.h.to_f64()
+    let hoch = v3(0.0, 1.0, 0.0)
+    let se = s.kam.seite
+    s.eigen.kopf = 1.0
+    let fk = s.test_kam
+    if fk[6] > 0.0 { s.kam.nah = 0.25
+        s.kam.ort = v3(fk[0], fk[1], fk[2])
+        s.kam.blick(v3(fk[3], fk[4], fk[5]), hoch)
+        s.kam.fov = fk[6]
+        return }
+    let bx = s.b.x
+    let bz = s.b.z
+    if s.menu.offen { s.menu.t += dt
+        let a = s.menu.w0 + s.menu.t * 0.045
+        let w: f64 = if se < 1.0 { 15.0 } else { 11.5 }
+        s.kam.nah = 0.25
+        let x = bx - cos(a) * w
+        let z = bz + sin(a) * w
+        s.kam.ort = v3(x, max(2.3 + 0.7 * sin(s.menu.t * 0.11), max(0.0, s.welt.hoehe(x, z)) + 0.7), z)
+        let q: f64 = if se < 1.0 { 0.0 } else { 2.4 }
+        s.kam.blick(v3(bx - sin(a) * q, 1.5, bz - cos(a) * q), hoch)
+        s.kam.fov = if se < 1.0 { 62.0 } else { 44.0 }
+        return }
+    if s.gta.an && s.gta_kamera(dt) { return }
+    s.k.ruhe += dt
+    let boot = s.f.modus == 0
+    let th = if boot { s.b.th } else { s.f.th - PI / 2.0 }
+    if !s.k.sicht && s.k.ruhe > 3.5 && abs(if boot { s.b.U } else { s.f.v }) > 0.7 { s.k.gier -= wdiff(s.k.gier) * min(1.0, dt * 0.9)
+        s.k.nick += (0.20 - s.k.nick) * min(1.0, dt * 0.5) }
+    if !s.k.kurs_da { s.k.kurs = th
+        s.k.kurs_da = true }
+    s.k.kurs += wdiff(th - s.k.kurs) * (1.0 - exp(-dt * 2.6))
+    if s.k.sicht { s.eigen.kopf = 0.001
+        s.kam.nah = 0.06
+        let a = s.k.gier
+        let tn = std.f64.tan(klemm(s.k.nick, -1.2, 1.2))
+        if boot { let q = s.boot_q()
+            let p = if s.b.typ != 0 { s.sitz().plus(v3(0.10, if TYP[s.b.typ].steht { 1.62 } else { 1.72 }, 0.0)) } else { v3(0.33, 1.27, 0.38).plus(s.corona.versatz) }
+            s.kam.ort = v3(bx, s.b.y, bz).plus(q.dreh(p))
+            s.kam.blick(s.kam.ort.plus(q.dreh(v3(cos(a), -tn, -sin(a)).norm())), q.dreh(hoch)) }
+        else { let y = s.f.y + (if s.f.modus == 2 { 1.24 } else { 1.66 })
+            s.kam.ort = v3(s.f.x + sin(s.f.th) * 0.14, y, s.f.z + cos(s.f.th) * 0.14)
+            let b = s.f.th + a
+            s.kam.blick(s.kam.ort.plus(v3(sin(b), -tn, cos(b))), hoch) }
+        s.kam.fov = 72.0 }
+    else { s.kam.nah = 0.25
+        let v = abs(s.b.U)
+        let w = if boot { s.k.weit * (if s.b.typ != 0 { 0.72 + s.b.L * 0.06 } else { 1.0 }) * (if s.gta.an { 1.0 + 0.25 * sm(8.0, 30.0, v) } else { 1.0 }) } else { min(s.k.weit, 9.0) * 0.55 }
+        let a = s.k.kurs + s.k.gier
+        let n = klemm(s.k.nick, 0.015, 1.35)
+        let z = if boot { v3(bx, s.b.y * (if s.b.luft > 0.0 { 0.85 } else { 1.0 }) + 0.75 + w * 0.045, bz) } else { v3(s.f.x, s.f.y + 1.25, s.f.z) }
+        let r = v3(-cos(a) * cos(n), sin(n), sin(a) * cos(n))
+        let p = z.plusmal(r, w)
+        let k: f64 = 0.9
+        while k > 0.15 && s.welt.im_haus(p.x, p.z, p.y) { p = z.plusmal(r, w * k)
+            k -= 0.1 }
+        p.y = max(p.y, max(s.welt.hoehe(p.x, p.z), 0.0) + 0.55)
+        s.kam.ort = p
+        s.kam.blick(z, hoch)
+        s.kam.fov = 52.0 + 6.0 * sm(5.0, 18.0, v) + (if s.gta.an { 12.0 * sm(16.0, 40.0, v) } else { 0.0 }) }
+    if s.k.ruettel > 0.01 { s.k.ruettel *= exp(-dt * 4.5)
+        let q = s.k.ruettel * 0.32
+        s.kam.ort = s.kam.ort.plus(v3(zm() * q, zm() * q, zm() * q)) }
+    if se < 1.0 { s.kam.fov = klemm(2.0 * std.f64.atan(std.f64.tan(0.36) / se) * 180.0 / PI, s.kam.fov, 84.0) }
+}
+/// Sitz des Fahrers im fremden Boot
+pub fn Spiel.sitz(s: Spiel) -> V3 { let Y = TYP[s.b.typ]
+    v3(Y.sitz[0] - 0.02, Y.sitz[2] - 0.9675 + (if Y.steht { 0.52 } else { 0.03 }), -Y.sitz[1]) }
+
+// ---------- Karte und Anzeige
+pub fn karte_ort(x: f64, z: f64) -> (f64, f64) { ((x + 13000.0) / 26000.0 * 264.0 * 1.55 - 72.0, (z + 14000.0) / 28000.0 * 352.0 * 1.35 - 58.0) }
+fn Spiel.karte_grund(mut s: Spiel) needs { Z } {
+    let c = Z.flaeche("", 264, 352)
+    for i in 0..s.welt.seen.len() { Z.neu(c)
+        for k in 0..s.welt.seen[i].len() / 2 { let (a, b) = karte_ort(s.welt.seen[i][k * 2], s.welt.seen[i][k * 2 + 1])
+            if k == 0 { Z.zu(c, a, b) } else { Z.nach(c, a, b) } }
+        Z.ende(c)
+        Z.fuell(c, if i == 0 { "#3f9fae" } else { "#3b5a3c" })
+        Z.male(c, 1) }
+    Z.fuell(c, "#ffffffc8")
+    for p in s.welt.plaetze { for n in ["Seewalchen", "Schörfling", "Weyregg", "Unterach", "Steinbach", "Nußdorf", "Attersee", "Litzlberg"] { if p.n.starts_with(n) { let (a, b) = karte_ort(p.x, p.z)
+        Z.eck(c, a - 2.0, b - 2.0, 4.0, 4.0) } } }
+    s.karte_b = c
+    s.karte_c = Z.flaeche("karte", 264, 352)
+}
+pub fn Spiel.karte(mut s: Spiel) needs { Z } {
+    if s.karte_c == 0 { s.karte_grund() }
+    let c = s.karte_c
+    Z.leer(c)
+    Z.bild(c, s.karte_b)
+    let (a, b) = karte_ort(s.b.x, s.b.z)
+    Z.lage(c, a, b, -s.b.th)
+    Z.fuell(c, "#fff")
+    Z.strich(c, "#0a2730", 2.0)
+    Z.neu(c)
+    Z.zu(c, 14.0, 0.0)
+    Z.nach(c, -9.0, 8.0)
+    Z.nach(c, -5.0, 0.0)
+    Z.nach(c, -9.0, -8.0)
+    Z.ende(c)
+    Z.male(c, 3)
+    Z.lage(c, 0.0, 0.0, 0.0)
+    if s.gta.an { s.gta_karte(c) }
+}
+fn Spiel.karte_klick(mut s: Spiel, fx: f64, fy: f64) needs { G, W } {
+    if s.f.modus != 0 || s.e.plane || s.menu.offen { return }
+    if s.gta.an { s.melde("Im GTA-Modus wird gefahren, nicht gezaubert.")
+        return }
+    let x = (fx * 264.0 + 72.0) / 264.0 / 1.55 * 26000.0 - 13000.0
+    let z = (fy * 352.0 + 58.0) / 352.0 / 1.35 * 28000.0 - 14000.0
+    if s.welt.hoehe(x, z) < -3.0 { s.ort(x, z, s.b.th)
+        s.melde("Boot versetzt.") } else { s.melde("Dort ist kein tiefes Wasser.") }
+}
+fn Spiel.anzeige(mut s: Spiel) needs { G, W, Z, Ton } {
+    W.text("v", fest(abs(s.b.U) * 3.6, 0))
+    let t = "${fest(s.b.P, if s.b.P < 10.0 { 1 } else { 0 })} kW · Akku ${fest(s.b.akku * 100.0, 0)} %"
+    if s.b.hp < 0.995 && !s.gta.an { t.push(" · Rumpf ${fest(s.b.hp * 100.0, 0)} %") }
+    if !s.mobil && s.b.turbo < 0.99 { t.push(" · Turbo ${fest(s.b.turbo * 100.0, 0)} %") }
+    W.text("neben", t)
+    W.stil("#akku i", "width", "${fest(s.b.akku * 100.0, 1)}%")
+    W.stil("pTurbo", "--t", fest(s.b.turbo, 2))
+    s.karte()
+    s.ton()
+    W.text("hinweis", if s.gta.an { s.gta.hinweis } else if s.f.modus != 0 && hypot(s.f.x - s.b.x, s.f.z - s.b.z) < 5.5 { "E: Einsteigen" } else { "" })
+}
+/// Werte fuer den Ton-Faden, Reihenfolge siehe klang/
+pub fn Spiel.ton(mut s: Spiel) needs { Ton } {
+    let w: [f32; 16] = [0.0; 16]
+    let g = s.gta.ton(s)
+    let boot = s.f.modus == 0 && !s.b.weg
+    let v: [f64; 16] = [if s.e.ton { 1.0 } else { 0.0 }, s.e.wind, s.e.regen, s.b.U, s.b.gas, if s.gta.an { 1.0 } else { 0.0 },
+        if s.b.typ == 0 || s.b.typ == T_UFO { 0.0 } else if s.b.typ == T_TRAKTOR { 3.0 } else if s.b.L < 4.0 { 1.0 } else { 2.0 },
+        if boot { 1.0 } else { 0.0 }, if s.b.luft > 0.0 { 1.0 } else { 0.0 }, g[0], g[1], g[2], g[3], if s.f.modus == 2 { 1.0 } else { 0.0 }, if s.menu.offen || s.hilfe.offen { 1.0 } else { 0.0 }, 1.0]
+    for i in 0u64..16 { w[i] = v[i].to_f32() }
+    Ton.werte(w)
+}
+
+// ---------- Rufe aus dem Browser
+fn text(d: [u8]) -> str { (try d.to_vec().into_str()).ok() ?? "" }
+@export("e_klick")
+pub fn e_klick(h: u64, d: [u8], x: f64, y: f64) needs { G, W, Ton } { let s = std.hot.box_take<Spiel>(h)
+    if s.bereit { let t = text(d)
+        if t == "ort" { s.menu_ort(max(0.0, x).to_u64(), true) } else if t == "karte" { s.karte_klick(x, y) } else { s.tun(t) } }
+    std.hot.box_put(h, move s) }
+@export("e_knopf")
+pub fn e_knopf(h: u64, d: [u8], an_: u32) needs { G, W, Ton } { let s = std.hot.box_take<Spiel>(h)
+    let an = an_ == 1
+    let t = text(d)
+    if !s.bereit { }
+    else if t == "gas" { if an {
+            if s.hand.fest { s.hand.fest = false } else if s.uhr - s.hand.zuletzt < 0.32 && s.f.modus == 0 { s.hand.fest = true
+                s.melde("Tempomat an. Gas oder Bremse antippen schaltet ihn aus.") }
+            W.klasse("pGas", "fest", an01(s.hand.fest))
+            s.hand.zuletzt = s.uhr }
+        s.hand.gas = an }
+    else if t == "bremse" { if an { s.hand.fest = false
+            W.klasse("pGas", "fest", 0) }
+        s.hand.bremse = an }
+    else if t == "turbo" { s.hand.turbo = an }
+    else if t == "aus" && an { s.hand.fest = false
+        W.klasse("pGas", "fest", 0)
+        s.aussteigen() }
+    else if t == "trink" && an { s.trinken() }
+    std.hot.box_put(h, move s) }
+@export("e_regler")
+pub fn e_regler(h: u64, d: [u8], w: f64) needs { G, W } { let s = std.hot.box_take<Spiel>(h)
+    let t = text(d)
+    if t == "rZeit" { s.e.zeit = w } else if t == "rWolke" { s.e.wolke = w } else if t == "rWind" { s.e.wind = w } else if t == "rRegen" { s.e.regen = w }
+    if s.bereit { s.wetter() }
+    std.hot.box_put(h, move s) }
+@export("e_taste")
+pub fn e_taste(h: u64, d: [u8], an: u32) -> u32 needs { G, W, Ton } { let s = std.hot.box_take<Spiel>(h)
+    let t = text(d)
+    let r: u32 = 0
+    if !s.bereit { }
+    else if an == 1 && s.hilfe.offen { if t == "F1" || t == "Escape" || t == "Enter" || t == "Space" || t == "KeyE" { r = 1
+            s.hilfe_zu() } }
+    else { for i in 0u64..10 { if CODES[i] == t { s.tasten[i] = an == 1 } }
+        if an == 1 { for (c, w) in [("KeyV", "kamera"), ("KeyM", "motor"), ("KeyP", "plane"), ("KeyF", "fender"), ("KeyB", "bimini"), ("KeyE", "aus"), ("KeyC", "trinken"), ("KeyT", "wetter"), ("Escape", "menu"), ("KeyQ", "molli"), ("KeyN", "radio"), ("F1", "hilfe")] { if c == t { s.tun(w)
+                    break } }
+            if t == "KeyH" { s.hupe() }
+            if t == "Enter" && s.menu.offen { s.menu_los() } } }
+    std.hot.box_put(h, move s)
+    r }
+@export("e_los")
+pub fn e_los(h: u64) { let s = std.hot.box_take<Spiel>(h)
+    s.tasten = [false; 10]
+    s.hand.gas = false
+    s.hand.bremse = false
+    s.hand.turbo = false
+    std.hot.box_put(h, move s) }
+@export("e_schau")
+pub fn e_schau(h: u64, dx: f64, dy: f64) { let s = std.hot.box_take<Spiel>(h)
+    s.k.gier -= dx * 0.0052
+    s.k.nick = klemm(s.k.nick + dy * 0.0042, if s.k.sicht { -0.9 } else { -0.02 }, 1.35)
+    s.k.ruhe = 0.0
+    std.hot.box_put(h, move s) }
+@export("e_rad")
+pub fn e_rad(h: u64, dy: f64) { let s = std.hot.box_take<Spiel>(h)
+    if !s.k.sicht { s.k.weit = klemm(s.k.weit * exp(dy * 0.0009), 4.5, 60.0) }
+    std.hot.box_put(h, move s) }
+@export("e_stick")
+pub fn e_stick(h: u64, x: f64, y: f64) { let s = std.hot.box_take<Spiel>(h)
+    s.hand.x = if abs(x) < 0.08 { 0.0 } else { vz(x) * pow((abs(x) - 0.08) / 0.92, 1.35) }
+    s.hand.y = if abs(y) < 0.12 { 0.0 } else { y }
+    std.hot.box_put(h, move s) }
+@export("e_pad")
+pub fn e_pad(h: u64, d: [f32]) needs { G, W, Ton } { let s = std.hot.box_take<Spiel>(h)
+    for i in 0u64..24 { if i < d.len() { s.hand.pad[i] = d[i].to_f64() } }
+    if s.bereit && s.hilfe.offen { let a = false
+        for i in 5u64..22 { if s.hand.pad[i] > 0.5 { a = true } }
+        if a && !s.hilfe.pad { s.hand.alt[0] = true
+            s.hand.alt[1] = true
+            s.hand.alt[9] = true
+            s.hilfe_zu() }
+        s.hilfe.pad = a }
+    std.hot.box_put(h, move s) }
+/// Ton-Faden ist bereit
+@export("e_ton")
+pub fn e_ton(h: u64) needs { G, W, Ton } { let s = std.hot.box_take<Spiel>(h)
+    if s.bereit { s.ton()
+        if s.gta.an { Ton.radio(s.gta.sender.to_u32()) } }
+    std.hot.box_put(h, move s) }
+@export("e_neu")
+pub fn e_neu(h: u64) needs { W } { let s = std.hot.box_take<Spiel>(h)
+    s.neu_da = true
+    s.melde("Neue Version ist da. Du findest sie im Hauptmenü.")
+    std.hot.box_put(h, move s) }

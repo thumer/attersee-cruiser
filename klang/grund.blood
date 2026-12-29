@@ -1,0 +1,307 @@
+// Bausteine: Zufall, bandbegrenzte Wellentabellen, Biquads nach Web Audio, Kompressor wie im Browser
+namespace klang
+
+/// Ein Takt sind 16 Abtastwerte: so oft werden Frequenzen, Huellkurven und Filter neu gerechnet, dazwischen linear
+const TAKT: u64 = 16
+const TAKTF: f32 = 16.0
+const TAU: f32 = 6.283_185_5
+const PI: f32 = 3.141_592_7
+
+const SINUS: u32 = 0
+/// faellt von 1 auf -1 (wie `1-2*p` in klang.js)
+const SAEGE: u32 = 1
+const RECHTECK: u32 = 2
+const DREIECK: u32 = 3
+/// Browser normieren Saege und Rechteck auf die Spitze samt Gibbs-Ueberschwinger
+const GIBBS: f32 = 0.8483
+
+@overflow(wrap)
+@inline
+fn zufall(mut s: u32) -> f32 {
+    s = s * 1664525 + 1013904223
+    std.f32.from_bits((s >> 9) | 0x3f800000) - 1.0
+}
+
+@overflow(wrap)
+@inline
+fn rauschen(mut s: u32) -> f32 {
+    s = s * 1664525 + 1013904223
+    std.f32.from_bits((s >> 9) | 0x40000000) - 3.0
+}
+
+fn klemm(x: f32, a: f32, b: f32) -> f32 { std.f32.min(b, std.f32.max(a, x)) }
+
+fn midi(m: f32) -> f32 { 440.0 * std.f32.exp2((m - 69.0) / 12.0) }
+
+// ---------- Wellentabellen: Stufe r enthaelt 1024/2^(r/3) Teiltoene, die letzte nur noch den Grundton
+const STUFEN: u64 = 31
+
+pub struct Tabellen { d: Vec<f32>, start: Vec<u32>, bits: Vec<u32> }
+
+fn teiltoene(r: u64) -> u64 { std.f32.round(1024.0 * std.f32.exp2(- r.to_f32() / 3.0)).to_u64() }
+
+fn tabellen_neu() -> Tabellen {
+    let n: u64 = 4096
+    let sinus: Vec<f32> = Vec.with_capacity(n + 1)
+    for i in 0..n + 1 { sinus.push(std.f64.sin((i % n).to_f64() * std.f64.TAU / 4096.0).to_f32()) }
+    let start: Vec<u32> = Vec.filled(STUFEN * 4, 0)
+    let bits: Vec<u32> = Vec.filled(STUFEN * 4, 12)
+    let gross: u64 = n + 1
+    for r in 0..STUFEN {
+        let p = teiltoene(r)
+        let b: u32 = 8
+        while (1u64 << b.to_u64()) < p * 8 && b < 12 { b += 1 }
+        for f in 1u64..4 {
+            start[f * STUFEN + r] = gross.to_u32()
+            bits[f * STUFEN + r] = b
+            gross += (1u64 << b.to_u64()) + 1
+        }
+    }
+    let d: Vec<f32> = Vec.filled(gross, 0.0)
+    for i in 0..n + 1 { d[i] = sinus[i] }
+    // von den wenigen zu den vielen Teiltoenen: die Summen wachsen einfach weiter
+    let summe: [Vec<f32>; 3] = [Vec.filled(n, 0.0), Vec.filled(n, 0.0), Vec.filled(n, 0.0)]
+    let k: u64 = 1
+    for q in 0..STUFEN {
+        let r = STUFEN - 1 - q
+        let p = teiltoene(r)
+        while k <= p {
+            let kf = k.to_f32()
+            let gs = 2.0 / (PI * kf)
+            for i in 0..n { summe[0][i] += gs * sinus[(i * k) & 4095] }
+            if k % 2 == 1 {
+                let gd = 8.0 / (PI * PI * kf * kf) * (if k % 4 == 1 { 1.0 } else { -1.0 })
+                for i in 0..n {
+                    let s = sinus[(i * k) & 4095]
+                    summe[1][i] += 2.0 * gs * s
+                    summe[2][i] += gd * s
+                }
+            }
+            k += 1
+        }
+        for f in 1u64..4 {
+            let o = start[f * STUFEN + r].to_u64()
+            let m = 1u64 << bits[f * STUFEN + r].to_u64()
+            let schritt = n / m
+            for i in 0..m + 1 { d[o + i] = summe[f - 1][((i % m) * schritt)] }
+        }
+    }
+    Tabellen { d, start, bits }
+}
+
+/// Einen Takt Schwingung zu `aus` addieren. f0, f1: Schwingungen je Abtastwert am Anfang und Ende, a0, a1: Lautstaerke
+@overflow(wrap)
+fn schwinge(tab: Tabellen, form: u32, mut ph: u32, f0: f32, f1: f32, a0: f32, a1: f32, mut aus: [f32]) {
+    let i0: u64 = 0
+    let bits: u32 = 12
+    if form != SINUS {
+        let hoch = std.f32.max(f0, f1)
+        // Teiltoene * hoch bleibt unter der halben Abtastrate
+        let r: u64 = if hoch <= 0.000_488 { 0 } else { std.f32.ceil(3.0 * std.f32.log2(hoch * 2048.0)).to_u64() }
+        if r >= STUFEN { return }
+        let q = form.to_u64() * STUFEN + r
+        i0 = tab.start[q].to_u64()
+        bits = tab.bits[q]
+    }
+    let w = tab.d.view_of()[i0..i0 + (1u64 << bits.to_u64()) + 1]
+    let sh: u32 = 32 - bits
+    let maske: u32 = (1u32 << sh) - 1
+    let teil: f32 = 1.0 / (maske.to_f32() + 1.0)
+    let inc: u32 = (f0 * 4_294_967_296.0).to_i64().to_u32()
+    let dinc: u32 = ((f1 - f0) * 268_435_456.0).to_i64().to_u32()
+    let a = a0
+    let da = (a1 - a0) * 0.0625
+    let p = ph
+    for x in mut aus {
+        let i = (p >> sh).to_u64()
+        let y = w[i]
+        x += (y + (w[i + 1] - y) * ((p & maske).to_f32() * teil)) * a
+        a += da
+        p += inc
+        inc += dinc
+    }
+    ph = p
+}
+
+// ---------- Biquad
+@derive(Copy)
+pub struct Biquad { b0: f32 = 1.0, b1: f32 = 0.0, b2: f32 = 0.0, a1: f32 = 0.0, a2: f32 = 0.0, x1: f32 = 0.0, x2: f32 = 0.0, y1: f32 = 0.0, y2: f32 = 0.0 }
+
+fn dbq(q: f32) -> f32 { std.f32.exp2(q * 0.166_096_4) }
+
+/// Tiefpass; w: Kreisfrequenz je Abtastwert, q: linear (Web Audio gibt hier dB an, siehe `dbq`)
+fn tief(mut b: Biquad, w: f32, q: f32) {
+    let (s, c) = std.f32.sin_cos(std.f32.min(w, 3.1))
+    let al = s / (2.0 * q)
+    let n = 1.0 / (1.0 + al)
+    b.b1 = (1.0 - c) * n
+    b.b0 = b.b1 * 0.5
+    b.b2 = b.b0
+    b.a1 = -2.0 * c * n
+    b.a2 = (1.0 - al) * n
+}
+
+fn hoch(mut b: Biquad, w: f32, q: f32) {
+    let (s, c) = std.f32.sin_cos(std.f32.min(w, 3.1))
+    let al = s / (2.0 * q)
+    let n = 1.0 / (1.0 + al)
+    b.b1 = -(1.0 + c) * n
+    b.b0 = b.b1 * -0.5
+    b.b2 = b.b0
+    b.a1 = -2.0 * c * n
+    b.a2 = (1.0 - al) * n
+}
+
+fn bandp(mut b: Biquad, w: f32, q: f32) {
+    let (s, c) = std.f32.sin_cos(std.f32.min(w, 3.1))
+    let al = s / (2.0 * q)
+    let n = 1.0 / (1.0 + al)
+    b.b0 = al * n
+    b.b1 = 0.0
+    b.b2 = -b.b0
+    b.a1 = -2.0 * c * n
+    b.a2 = (1.0 - al) * n
+}
+
+@inline
+fn filt(mut b: Biquad, x: f32) -> f32 {
+    let y = b.b0 * x + b.b1 * b.x1 + b.b2 * b.x2 - b.a1 * b.y1 - b.a2 * b.y2
+    b.x2 = b.x1
+    b.x1 = x
+    b.y2 = b.y1
+    b.y1 = y
+    y
+}
+
+/// Winzige Reste auf null setzen: denormale Zahlen rechnen sehr langsam
+fn ruhe(mut b: Biquad) {
+    if std.f32.abs(b.y1) < 1.0e-15 && std.f32.abs(b.y2) < 1.0e-15 {
+        b.y1 = 0.0
+        b.y2 = 0.0
+    }
+}
+
+fn filtre(mut b: Biquad, mut d: [f32]) {
+    let c = b
+    for x in mut d { x = filt(mut c, x) }
+    ruhe(mut c)
+    b = c
+}
+
+// ---------- Kompressor: Kennlinie, Vorausschau und angepasstes Loslassen wie DynamicsCompressorNode
+pub struct Kompressor {
+    l: Vec<f32>
+    r: Vec<f32>
+    lese: u64
+    schreib: u64
+    schwelle: f32
+    knick: f32
+    knickdb: f32
+    yknickdb: f32
+    steigung: f32
+    k: f32
+    nach: f32
+    anstieg: f32
+    satz: f32
+    p: [f32; 5]
+    detektor: f32
+    gewinn: f32
+    maxdiff: f32
+}
+
+fn indb(x: f32) -> f32 { 20.0 * std.f32.log10(x) }
+fn ausdb(x: f32) -> f32 { std.f32.exp2(x * 0.166_096_4) }
+
+fn knie(x: f32, k: f32, s: f32) -> f32 { if x < s { x } else { s + (1.0 - std.f32.exp(- k * (x - s))) / k } }
+
+fn gefaelle(x: f32, k: f32, s: f32) -> f32 {
+    if x < s { return 1.0 }
+    let x2 = x * 1.001
+    (indb(knie(x2, k, s)) - indb(knie(x, k, s))) / (indb(x2) - indb(x))
+}
+
+fn kennlinie(c: Kompressor, x: f32) -> f32 {
+    if x < c.knick { knie(x, c.k, c.schwelle) } else { ausdb(c.yknickdb + c.steigung * (indb(x) - c.knickdb)) }
+}
+
+/// Knie 30 dB, Anstieg 3 ms, Loslassen 250 ms: die Vorgaben des Browsers
+fn kompressor_neu(rate: f32, schwelle: f32, verh: f32) -> Kompressor {
+    let s = ausdb(schwelle)
+    let xk = ausdb(schwelle + 30.0)
+    let kmin: f32 = 0.1
+    let kmax: f32 = 10000.0
+    let k: f32 = 5.0
+    for i in 0..15 {
+        if gefaelle(xk, k, s) < 1.0 / verh { kmax = k } else { kmin = k }
+        k = std.f32.sqrt(kmin * kmax)
+    }
+    let los = rate * 0.25
+    let y1 = los * 0.09
+    let y2 = los * 0.16
+    let y3 = los * 0.42
+    let y4 = los * 0.98
+    let c = Kompressor {
+        l: Vec.filled(1024, 0.0), r: Vec.filled(1024, 0.0), lese: 0, schreib: (0.006 * rate).to_u64()
+        schwelle: s, knick: xk, knickdb: schwelle + 30.0, yknickdb: indb(knie(xk, k, s)), steigung: 1.0 / verh, k, nach: 1.0
+        anstieg: 1.0 / (0.003 * rate), satz: 0.0025 * rate
+        p: [
+            y1
+            -1.578_832 * y1 + 2.330_583_7 * y2 - 0.914_119_4 * y3 + 0.162_367_75 * y4
+            0.533_414_3 * y1 - 1.272_736_8 * y2 + 0.925_885_6 * y3 - 0.186_563_1 * y4
+            0.087_834_63 * y1 - 0.169_416_3 * y2 + 0.085_880_58 * y3 - 0.004_298_914 * y4
+            -0.042_416_883 * y1 + 0.111_569_38 * y2 - 0.097_646_763 * y3 + 0.028_494_263 * y4
+        ]
+        detektor: 0.0, gewinn: 1.0, maxdiff: -1.0
+    }
+    c.nach = std.f32.pow(1.0 / kennlinie(c, 1.0), 0.6)
+    c
+}
+
+fn kompressor_leer(mut c: Kompressor) {
+    for x in mut c.l { x = 0.0 }
+    for x in mut c.r { x = 0.0 }
+    c.detektor = 0.0
+    c.gewinn = 1.0
+    c.maxdiff = -1.0
+}
+
+/// Ein Vielfaches von 32 Werten an Ort und Stelle
+fn komprimiere(mut c: Kompressor, mut l: [f32], mut r: [f32]) {
+    let n = l.len()
+    let o: u64 = 0
+    while o + 32 <= n {
+        let ziel = std.f32.asin(std.f32.min(1.0, c.detektor)) / 1.570_796_4
+        let diff = indb(c.gewinn / ziel)
+        let rate: f32 = 0.0
+        if ziel > c.gewinn {
+            c.maxdiff = -1.0
+            if !diff.is_finite() { diff = -1.0 }
+            let x = 0.25 * (klemm(diff, -12.0, 0.0) + 12.0)
+            rate = ausdb(5.0 / (c.p[0] + x * (c.p[1] + x * (c.p[2] + x * (c.p[3] + x * c.p[4])))))
+        } else {
+            if !diff.is_finite() { diff = 1.0 }
+            if c.maxdiff == -1.0 || c.maxdiff < diff { c.maxdiff = diff }
+            rate = 1.0 - std.f32.pow(0.25 / std.f32.max(0.5, c.maxdiff), c.anstieg)
+        }
+        let det = c.detektor
+        let g = c.gewinn
+        for i in o..o + 32 {
+            c.l[c.schreib] = l[i]
+            c.r[c.schreib] = r[i]
+            let x = std.f32.max(std.f32.abs(l[i]), std.f32.abs(r[i]))
+            // unter der Schwelle ist die Kennlinie gerade
+            let d: f32 = if x < c.schwelle { 1.0 } else { kennlinie(c, x) / x }
+            if d > det { det += (d - det) * (ausdb(std.f32.max(2.0, - indb(d)) / c.satz) - 1.0) } else { det = d }
+            det = std.f32.min(1.0, det)
+            if rate < 1.0 { g += (ziel - g) * rate } else { g = std.f32.min(1.0, g * rate) }
+            let v = c.nach * std.f32.sin(1.570_796_4 * g)
+            l[i] = c.l[c.lese] * v
+            r[i] = c.r[c.lese] * v
+            c.lese = (c.lese + 1) & 1023
+            c.schreib = (c.schreib + 1) & 1023
+        }
+        c.detektor = det
+        c.gewinn = g
+        o += 32
+    }
+}

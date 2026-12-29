@@ -1,6 +1,6 @@
 // Offline-Speicher. tools/build.py setzt DATEIEN = {pfad: pruefsumme}; nach einem Update wird nur geladen, was sich geaendert hat.
 // NURPC: grosse Dateien, die nur der PC braucht; das Spiel fordert sie dort nach dem Start per Nachricht an.
-const DATEIEN = {/*DATEIEN*/}, NURPC = {/*NURPC*/}, ALLE = { ...DATEIEN, ...NURPC }, C = 'attersee-cruiser', url = p => new URL(p, registration.scope).href, k = p => url(p)+'?h='+ALLE[p];
+const DATEIEN = {/*DATEIEN*/}, NURPC = {/*NURPC*/}, ALLE = { ...DATEIEN, ...NURPC }, C = 'attersee-blood', url = p => new URL(p, registration.scope).href, k = p => url(p)+'?h='+ALLE[p];
 const lade = async liste => {
   const c = await caches.open(C), offen = []; for (const p in liste) if (!await c.match(k(p))) offen.push(p);
   const holen = async () => { for (let p; (p = offen.shift());) { const r = await fetch(url(p), { cache: 'no-cache' }); if (!r.ok) throw Error(p+' '+r.status); await c.put(k(p), r); } };

@@ -1,0 +1,98 @@
+// Shader der Landschaft: Gelaende mit Seegrund, Haeuser und Stege, Baeume, Gras, Steine, Schilf
+namespace cruiser
+
+const G_ORT: str = r#"
+#define vP (vR+uC)
+"#
+const LAND_VS: str = r#"
+layout(location = 0) in vec3 aP; layout(location = 1) in vec4 aN; uniform vec3 uO; out vec3 vR, vN; void main(){ vR = aP+uO; vN = aN.xyz; gl_Position = REL(vR); }
+"#
+const G_UFER: str = r#"
+uniform sampler2D uUfer, uUferId;
+vec4 uferbild(vec2 p){ float n = UFERN; vec2 q = (p+vec2(13000., 14000.))/256., k = floor(q); vec4 id = texelFetch(uUferId, ivec2(mod(k+.5, n)), 0); vec4 c = texture2D(uUfer, q/n); if (id.w < .5 || abs(id.x-k.x) > .5 || abs(id.y-k.y) > .5) return vec4(0.); return vec4(c.rgb, 1.); }
+"#
+/// GROB: das grobe Gelaende blendet sich aus, wo feine Kacheln liegen
+const LAND_FS: str = r#"
+uniform sampler2D uOrtho, uRausch; in vec3 vR, vN;
+#ifdef GROB
+uniform sampler2D uFeinT;
+#endif
+void main(){ vec3 P = vP; if (uKlipp > .5 && P.y < -.05) discard;
+#ifdef GROB
+  if (texelFetch(uFeinT, ivec2((P.xz+vec2(13000., 14000.))/256.), 0).r > .5) discard;
+#endif
+  vec3 N = normalize(vN); vec2 q = vec2(P.x/26000.+.5, .5-P.z/28000.); vec4 ub = uferbild(P.xz); vec3 a = pow(mix(texture2D(uOrtho, q).rgb, ub.rgb, ub.a), vec3(1.18))*1.05; float D = length(vR); float nah = smoothstep(260., 20., D);
+  if (P.y > -.02) { vec3 r = texture2D(uRausch, P.xz*.09).rga, r2 = texture2D(uRausch, P.xz*.0117).rga; float l = dot(a, vec3(.33)); float insel = smoothstep(75., 55., length(P.xz-vec2(-2680., -4858.))); a = mix(a, mix(vec3(.105, .150, .042), vec3(.150, .165, .062), r.z), insel*.75);
+    float gruen = max(insel, smoothstep(-.008, .032, a.g-max(a.r*.95, a.b))), wald = gruen*smoothstep(.085, .040, l), steil = smoothstep(.22, .48, 1.-N.y), fels = steil*(1.-gruen*.75), ab = smoothstep(420., 60., D);
+    a = mix(a, a*vec3(.86, 1.02, .74), gruen*(1.-wald)*.6); a = mix(a, vec3(.044, .072, .027)*(.7+l*7.), wald*smoothstep(120., 700., D)*.72); a *= mix(1., .80+.40*r2.z, gruen*.55);
+    float ba = smoothstep(9., 5., length(P.xz-vec2(-2811., 3371.))); a = mix(a, vec3(.11, .165, .035), ba*.7); gruen = max(gruen, ba);
+    if (ab > .0) { vec2 q = P.xz; vec3 g0 = ober(q*.47, 0.), g1 = ober(q.yx*.143+.37, 11.), wa = ober(q*.40, 1.), ki = ober(q*.55, 2.), fe = ober(vec2(dot(q, normalize(vec2(-N.z, N.x)+vec2(1e-3, 2e-3))), P.y)*.13, 3.); float gg = mix(g0.x, g1.x, .45); vec3 wi = vec3(mix(gg, 1., .25), g0.y, g0.z*.5);
+      vec3 d = mix(vec3(mix(ki.x, 1., .35), ki.y*.4, 0.), mix(wi, wa, wald), gruen); d = mix(d, fe, fels); a = faerbe(a, d, ab*(.55+.35*nah)); a = mix(a, a*vec3(.80, 1.10, .60), smoothstep(.45, .7, r.x*.6+g1.y*.5)*gruen*(1.-wald)*ab*.45); float bh = mix(mix(.008, mix(.035, .05, wald), gruen), .45, fels); if (nah > .02) N = beule(N, vR, d.y*bh*nah); }
+    { vec3 b = texture2D(uRausch, P.xz*.021).rga+texture2D(uRausch, P.zx*.0073).rga; float w = wald*smoothstep(250., 900., D); N = normalize(N+vec3(b.x-1., 0., b.y-1.)*1.15*w); a *= mix(1., .62+.42*b.z, w); }
+    float strand = mix(smoothstep(1.1, .25, P.y), smoothstep(.42, .10, P.y+r.z*.25)*.8, ub.a); vec3 kt = ober(P.xz*.33, 2.); vec3 kies = faerbe(vec3(.36, .345, .30)*(.7+.5*r.z), kt, .8); a = mix(a, kies, strand*smoothstep(1200., 300., D)*.85); a *= mix(.42, 1., smoothstep(-.02, .16, P.y)*.6+.4); gl_FragColor = vec4(dunstR(beleuchte(a, N, 1., vR), vR), 1.); return; }
+  float t = -P.y; float n1 = texture2D(uRausch, P.xz*.011).a, n2 = texture2D(uRausch, P.zx*.063).a, n3 = texture2D(uRausch, P.xz*.9).a; float n4 = texture2D(uRausch, P.xz*2.3).a; vec3 sand = mix(vec3(.40, .37, .29), vec3(.27, .26, .18), n2)*(.45+.45*n3+.45*n4); sand = mix(sand, vec3(.46, .45, .38), smoothstep(1.8, 5., t)*.6); vec3 alg = vec3(.070, .115, .035)*(.6+.8*n3); float bew = smoothstep(.52, .72, n1*.7+n2*.45)*smoothstep(.6, 2.2, t); a = mix(sand, alg, bew*.85); a *= mix(1., .55, smoothstep(5., 18., t));
+  vec2 kd = (texture2D(uRausch, P.xz*.045+uT*.004).xy-.5)*.55+(texture2D(uRausch, P.xz*.16-uT*.007).yx-.5)*.16; vec2 k = P.xz*.34+kd; float kb = clamp(1.2+t*.55, 0., 4.); float c1 = textureLod(uRausch, k+vec2(uT*.021, uT*.013), kb).b, c2 = textureLod(uRausch, k.yx*1.37+vec2(-uT*.017, uT*.022), kb).b, c3 = textureLod(uRausch, k*.52+vec2(uT*.009, -uT*.015), kb).b; float ka = c1*c2*5.5+(c1+c2)*.42+c3*.55; ka = mix(ka, .75, smoothstep(.0, .22, max(fwidth(k.x), fwidth(k.y))*2.)); vec3 ab = vec3(.42, .070, .058); vec3 li = exp(-ab*t*1.25); vec3 c = a*li*(uSonnenfarbe*max(uSonne.y, 0.)*mix(.12, 1., schattenR(vR))*(.24+.17*mix(.75, ka, exp(-t*.13)*nah))+uHorizont*.55+uZenit*.45)*.9; if (uUnter > .5) c = mix(c, uHorizont*vec3(.01, .11, .13), 1.-exp(-D*.11)); gl_FragColor = vec4(c, 1.); }
+"#
+/// Tiefe allein, fuer Schattenkarten
+const SCHATTEN_VS: str = r#"
+layout(location = 0) in vec3 aP; uniform vec3 uO; void main(){ gl_Position = REL(aP+uO); }
+"#
+const HAUS_VS: str = r#"
+layout(location = 0) in vec3 aP; layout(location = 1) in ivec4 aN; layout(location = 2) in vec4 aC; layout(location = 3) in vec2 aT; layout(location = 4) in ivec2 aA; uniform vec3 uO; out vec3 vR, vN, vC; out vec2 vF; flat out vec3 vA; void main(){ vR = aP+uO; vN = vec3(aN.xyz)/32767.; vC = aC.rgb*aC.rgb; vF = aT; vA = vec3(float(aN.w), float(aA.x), float(aA.y)*.01); gl_Position = REL(vR); }
+"#
+const HAUS_FS: str = r#"
+uniform sampler2D uRausch; in vec3 vR, vN, vC; in vec2 vF; flat in vec3 vA; float hs(float x){ return fract(sin(x*78.233)*43758.5); }
+vec3 bretter(vec3 a, float u, float v, float b){ vec3 te = faerbe(a, ober(vec2(u, v)*.52, 7.), .95); if (fwidth(u) < .12) return te; float w = fwidth(u)/b, n = u/b, i = floor(n), r = fract(n); vec3 h = a*(.72+.5*hs(i+floor(v/2.8)*7.))*(.8+.4*texture2D(uRausch, vec2(i*.37, v*.22)).a); h *= mix(1., .35, (1.-smoothstep(.03, .10, r))*smoothstep(.5, .1, w)); return mix(a*.95, h, smoothstep(1.2, .3, w)); }
+void main(){ vec3 P = vP; if (uKlipp > .5 && P.y < -.02) discard; vec3 V = normalize(-vR), N = normalize(vN); if (dot(N, V) < 0.) N = -N; float fl = texture2D(uRausch, P.xz*.21+P.y*.17).a, ao = .92, g = 0.; vec3 a = vC*(.84+.26*fl); float K = vA.x, dw = max(fwidth(vF.x), fwidth(vF.y));
+  if (K > 2.5 && K < 3.5) { float fb = fwidth(vF.x)/.145; float n = vF.x/.145, i = floor(n), r = fract(n); float t = hs(i), k = 1.-smoothstep(.6, .15, fb)*.8*(1.-smoothstep(.0, .06, r)*smoothstep(1., .94, r)); vec3 h = mix(vec3(.30, .27, .235), vec3(.43, .385, .33), t)*(.82+.36*texture2D(uRausch, vec2(i*.37, dot(P.xz, vec2(.7, .9))*.9)).b)*(.8+.4*texture2D(uRausch, P.xz*2.3+i).a); a = mix(vC*1.02, h*k, smoothstep(1.4, .4, fb)); }
+  else if (K > 6.5) { a = vec3(.012, .018, .035)+.05*step(.96, max(fract(vF.x/1.02), fract(vF.y/1.7)))*smoothstep(.3, .05, dw); g = .55; }
+  else if (K > 1.5 && K < 2.5) { if (N.y < 0.) a = vec3(.15, .10, .06); else { float ei = vA.y; vec3 t = ober(vF*(ei > .5 ? vec2(.40, .40) : vec2(.31, .31)), ei > .5 ? 6. : 5.); float fern = smoothstep(.10, .35, dw); a = faerbe(vC, t, .85*(1.-fern*.7))*(.80+.36*fl); a = mix(a, vec3(.12, .13, .085), smoothstep(.60, .85, fl)*.30); if (fern < 1.) N = beule(N, vR, t.y*.05*(1.-fern)); ao = 1.; } }
+  else if (K > 5.5) { float b = texture2D(uRausch, P.xz*2.1+P.y).a, f = hs(floor(vF.x*7.)+floor(P.y*9.)*13.); a = mix(vec3(.05, .11, .025), f > .5 ? vec3(.62, .03, .05) : vec3(.70, .16, .22), step(.42, b)*smoothstep(.10, .03, dw)*.85+.45*smoothstep(.03, .10, dw)); }
+  else if (K < 1.5 || K > 4.5) { bool h1 = K > .5 && K < 1.5 || K > 4.5 && vF.y > 2.72; if (h1) a = bretter(K > 4.5 ? vec3(.20, .115, .062) : vC, vF.x, vF.y, .19); else { vec3 t = ober(vF*.30, 4.); a = vC*(.90+.14*fl); a = faerbe(a, t, smoothstep(.12, .03, dw)*.8); if (vF.y < .45 && vA.z > 3.) a *= vec3(.62, .62, .64); } ao *= mix(1., mix(.42, 1., smoothstep(0., 1.5, vA.z-vF.y)), step(vA.z, 90.)); ao *= mix(.65, 1., smoothstep(-.3, 1.2, vF.y));
+    float n = mod(vA.y, 100.), la = floor(vA.y/100.); if (n > .5 && vF.x > 0. && vF.x < n*2.9 && vF.y > .3 && floor(vF.y/2.8)*2.8+2.28 < vA.z && dw < 1.6) { float we = smoothstep(1.6, .4, dw); vec2 q = vec2(mod(vF.x, 2.9)-1.45, mod(vF.y, 2.8)-1.5); vec2 A = abs(q); bool tuer = floor(vF.x/2.9) == floor(hs(vA.y+vA.z)*n) && vF.y < 2.8 && la < 2.5; if (tuer) { q.y = min(q.y, 0.)*.45+max(q.y, 0.); A = abs(q); } float r = step(A.x, .66)*step(A.y, .80), f = step(A.x, .54)*step(A.y, .67)*step(.045, A.x)*step(.035, abs(q.y-.25)); if (la > .5) { vec3 lf = la < 1.5 ? vec3(.05, .13, .07) : la < 2.5 ? vec3(.17, .09, .045) : vec3(.10, .16, .22); a = mix(a, lf*(.75+.4*step(.5, fract(q.y*9.))), step(.70, A.x)*step(A.x, 1.22)*step(A.y, .80)*we); } a = mix(a, vec3(.70, .68, .64), r*we); a = mix(a, vec3(.035, .04, .045)+vec3(.12, .11, .10)*step(.36, A.x)*step(.4, hs(floor(vF.x/2.9)+floor(P.z*.1))), f*we); ao *= 1.-.35*step(A.x, .60)*step(.60, q.y)*step(q.y, .68)*we; a = mix(a, vec3(.5, .49, .47), step(A.x, .78)*step(-.90, q.y)*step(q.y, -.80)*we); g = f*we; if (tuer && f > .5) { a = mix(a, (hs(vA.z) > .5 ? vec3(.14, .075, .035) : vec3(.10, .13, .11))*(.7+.5*step(.12, fract(vF.y*1.9)))*(.8+.3*step(.1, abs(fract(vF.x*3.)-.5))), we); g = 0.; } } }
+  vec3 c = beleuchte(a, N, ao, vR); if (g > .3) { vec3 R = reflect(-V, N); c += himmel(normalize(vec3(R.x, abs(R.y)+.05, R.z)))*(.08+.5*pow(1.-abs(dot(N, V)), 4.))*g; c += vec3(1., .62, .28)*uNacht*.9*step(.55, fract(sin(dot(floor(vF/2.85)+floor(P.xz*.05), vec2(12.9, 78.2)))*43758.)); } gl_FragColor = vec4(dunstR(c, vR), 1.); }
+"#
+/// WEIT: am Handy werden ferne Baeume breiter, weil dort weniger stehen. SONNE: Blick aus der Sonne (Schattenkarte)
+const BAUM_VS: str = r#"
+layout(location = 0) in vec2 aP; layout(location = 1) in vec4 aI; layout(location = 2) in float aA; uniform vec3 uO; uniform vec2 uZ; out vec2 vUv; out vec3 vR, vM; out float vS, vW, vH; flat out float k0, k1, reihe, farbe; const float BR[16] = float[16](.793, .958, 1.058, 1.333, .562, 1.18, .321, .408, .36, .287, .826, .577, 1.377, 1.493, 1.045, 1.703);
+void main(){ vec3 I = aI.xyz+uO; float h = aI.w*1.02, s = fract(sin(dot(aI.xz+uZ, vec2(12.9898, 78.233)))*43758.5453);
+#ifdef SONNE
+  vec2 r = normalize(uSonne.xz+.0001);
+#else
+  vec2 r = normalize(-I.xz+.001);
+#endif
+  vec3 re = vec3(r.y, 0., -r.x); reihe = mod(aA, 16.); farbe = floor(aA/16.); float sx = BR[int(reihe+.5)]*(reihe < 7. ? .86 : reihe < 10. ? 1.12 : 1.); sx *= .86+.26*fract(s*13.7);
+#ifdef WEIT
+  sx *= 1.+.40*smoothstep(1500., 2600., length(I.xz))*step(aA, 9.5);
+#endif
+  vec2 p = vec2(aP.x*sx, aP.y-.005)*h; if (fract(s*31.7) < .5) p.x = -p.x; p.x += sin(uT*(.7+s*.5)+s*40.+aP.y*2.)*.006*h*aP.y*aP.y; vR = vec3(I.x, I.y-.15, I.z)+re*p.x+vec3(0., p.y, 0.); vM = vR+uSonne*h*.42; vUv = vec2(aP.x+.5, aP.y); vS = s; vH = aP.y; float f = (atan(-r.y, r.x)-s*61.7)/.7853982; f = mod(f, 8.); k0 = floor(f); k1 = mod(k0+1., 8.); vW = smoothstep(.36, .64, f-k0); gl_Position = REL(vR); }
+"#
+const G_BAUMUV: str = r#"
+in vec2 vUv; in vec3 vR, vM; in float vS, vW, vH; flat in float k0, k1, reihe, farbe; uniform sampler2D uBaum; vec2 uvA(float k){ return vec2((k+clamp(vUv.x, .004, .996))/8., 1.-(reihe+1.-clamp(vUv.y, .006, .996))/16.); }
+"#
+const BAUM_FS: str = r#"
+uniform sampler2D uBaumN; void main(){ vec2 A = uvA(k0), B = uvA(k1), ex = dFdx(vUv), ey = dFdy(vUv), dx = ex/vec2(8., 16.), dy = ey/vec2(8., 16.); vec4 t0 = textureGrad(uBaum, A, dx, dy), t1 = textureGrad(uBaum, B, dx, dy); vec4 t = mix(t0, t1, vW); float px = float(textureSize(uBaum, 0).x)/8., mip = max(0., .5*log2(max(dot(ex, ex), dot(ey, ey))*px*px)); float a = t.a*(1.+mip*.24); a = clamp((a-.42)/max(fwidth(a), .02)+.5, 0., 1.); if (a < (uKlipp > .5 ? .5 : .06)) discard;
+  vec3 n = mix(textureGrad(uBaumN, A, dx, dy).rgb, textureGrad(uBaumN, B, dx, dy).rgb, vW); float ao = n.z; n.xy = n.xy*2.-1.; n.z = sqrt(max(.05, 1.-dot(n.xy, n.xy))); vec2 r = normalize(-vR.xz); vec3 v = vec3(r.x, 0., r.y), re = vec3(r.y, 0., -r.x); vec3 N = normalize(re*(n.x+(vUv.x-.5)*1.3)+vec3(0., 1., 0.)*(n.y+.30+(vH-.5)*.5)+v*n.z*.8);
+  vec3 al = t.rgb*mix(vec3(.84, .94, .88), vec3(1.20, 1.10, .92), vS)*1.22; if (farbe > .5) al = vec3(1.9, 1.15, .22)*dot(t.rgb, vec3(.6, .9, .5))*1.9; float in_ = mix(.62, 1., smoothstep(.0, .5, vH)); vec3 c = beleuchte(al, N, ao*in_, vM)*mix(.55, 1.08, ao); float sch = schattenR(vM); c += al*(reihe > 12.5 && reihe < 14.5 ? vec3(1.2, .55, .5) : vec3(1.05, 1.1, .6))*uSonnenfarbe*(.04+.30*pow(max(dot(-v, uSonne), 0.), 2.))*ao*sch; gl_FragColor = vec4(dunstR(c, vR), a); }
+"#
+const BAUM_S_FS: str = r#"
+void main(){ if (texture2D(uBaum, uvA(k0)).a < .38) discard; }
+"#
+const GRAS_VS: str = r#"
+layout(location = 0) in vec3 aP; layout(location = 1) in vec4 aI; uniform sampler2D uOrtho; uniform float uR; out vec3 vR, vA; out float vH; void main(){ float s = fract(aI.x*3.71+aI.z*7.13), a = s*6.28; vec3 o = pow(textureLod(uOrtho, vec2(aI.x/26000.+.5, .5-aI.z/28000.), 0.).rgb, vec3(1.18))*1.05; float w = aI.w*smoothstep(uR, uR*.7, length(aI.xz-uC.xz))*max(smoothstep(-.012, .022, o.g-max(o.r*.95, o.b)), max(step(length(aI.xz-vec2(-2811., 3371.)), 8.), step(length(aI.xz-vec2(-2680., -4858.)), 60.))); vec3 p = aP; p.xz = mat2(cos(a), -sin(a), sin(a), cos(a))*p.xz; float h = w*(.035+.05*s); p.x += sin(uT*1.7+aI.x*.8+aI.z*.5)*.12*p.y; vR = aI.xyz-uC+vec3(p.x*(.5+w*.9), p.y*h*1.6, p.z*(.5+w*.9)); vH = p.y; vA = mix(o*vec3(.85, 1.10, .60), vec3(.10, .17, .035), .35)*(.75+.6*s); gl_Position = w > .02 ? REL(vR) : vec4(2., 2., 2., 1.); }
+"#
+const GRAS_FS: str = r#"
+in vec3 vR, vA; in float vH; void main(){ vec3 v = normalize(vR); vec3 c = beleuchte(vA*mix(.42, 1.35, vH), normalize(vec3(0., 1., 0.)-uSonne*.2), mix(.5, 1., vH), vR)+vA*uSonnenfarbe*.10*vH*pow(max(dot(v, uSonne), 0.), 2.); gl_FragColor = vec4(c, 1.); }
+"#
+const STEIN_VS: str = r#"
+layout(location = 0) in vec3 aP; layout(location = 1) in vec3 aN; layout(location = 2) in vec4 aI; uniform vec3 uO; uniform vec2 uZ; out vec3 vR, vN, vO; out float vS; void main(){ float s = fract(sin(dot(aI.xz+uZ, vec2(12.98, 78.23)))*43758.5), a = s*6.283, b = fract(s*17.3)*.9-.45; mat3 M = mat3(cos(a), 0., -sin(a), 0., 1., 0., sin(a), 0., cos(a))*mat3(cos(b), sin(b), 0., -sin(b), cos(b), 0., 0., 0., 1.); vec3 g = vec3(1., .75+.5*fract(s*7.7), .7+.5*fract(s*3.3)); vO = aP*g*aI.w; vR = aI.xyz+uO+M*vO; vN = M*(aN/g); vS = s; gl_Position = REL(vR); }
+"#
+const STEIN_FS: str = r#"
+uniform sampler2D uRausch; in vec3 vR, vN, vO; in float vS; void main(){ vec3 P = vP; if (uKlipp > .5 && P.y < -.02) discard; vec3 N = normalize(vN); float f = texture2D(uRausch, vO.xz*1.1+vS*7.).a*.6+texture2D(uRausch, vO.xy*3.7+vS*3.).a*.4; vec3 a = mix(vec3(.26, .25, .225), vec3(.50, .48, .43), clamp(vS*.6+f*.6, 0., 1.))*(.62+.6*f); a = mix(a, vec3(.09, .12, .045), smoothstep(.52, .75, texture2D(uRausch, P.xz*.7).a)*smoothstep(.2, .7, N.y)*.6); float nass = smoothstep(.16, .03, P.y); a *= mix(1., .42, nass); vec3 c = beleuchte(a, N, mix(.5, 1., smoothstep(-.3, .5, N.y)), vR); vec3 V = normalize(-vR), H = normalize(V+uSonne); c += uSonnenfarbe*pow(max(dot(N, H), 0.), 60.)*.25*nass; gl_FragColor = vec4(P.y < 0. ? c*exp(vec3(.42, .07, .058)*P.y*1.3) : dunstR(c, vR), 1.); }
+"#
+const SCHILF_VS: str = r#"
+layout(location = 0) in vec3 aP; layout(location = 2) in vec4 aI; uniform vec3 uO; uniform vec2 uZ; out vec3 vR; out float vH, vS; void main(){ vec2 I = aI.xz+uZ; float s = fract(sin(dot(I, vec2(12.98, 78.23)))*43758.5), a = s*6.283; vec3 p = aP; p.xz = mat2(cos(a), -sin(a), sin(a), cos(a))*p.xz; vH = p.y; vS = s; p *= aI.w*vec3(.9, 1., .9); p.x += (sin(uT*1.3+I.x*.35+I.y*.2)*.09+sin(uT*2.9+I.x*1.7)*.03)*vH*vH*aI.w; vR = aI.xyz+uO+p; gl_Position = REL(vR); }
+"#
+const SCHILF_FS: str = r#"
+in vec3 vR; in float vH, vS; void main(){ if (uKlipp > .5 && vP.y < -.02) discard; vec3 v = normalize(vR), a = mix(vec3(.16, .15, .055), mix(vec3(.10, .165, .035), vec3(.17, .20, .06), vS), smoothstep(.05, .5, vH)); vec3 c = beleuchte(a*mix(.45, 1.2, vH), normalize(vec3(-v.x*.6, 1., -v.z*.6)), mix(.4, 1., vH), vR)+a*uSonnenfarbe*.22*vH*pow(max(dot(v, uSonne), 0.), 2.); gl_FragColor = vec4(dunstR(c, vR), 1.); }
+"#

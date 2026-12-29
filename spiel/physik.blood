@@ -1,0 +1,363 @@
+// Fahren, Schwimmen, Gehen, Zusammenstoesse und Schaden
+namespace cruiser
+
+/// kW, Wirkungsgrad, groesster Schub in N
+pub const MOTOR: [(f64, f64, f64); 3] = [(10.0, 0.55, 2300.0), (50.0, 0.55, 3700.0), (150.0, 0.64, 6800.0)]
+pub const MOTORNAME: [str; 3] = ["Original 10 kW", "Sport 50 kW", "Fun 150 kW"]
+
+/// Klang im Raum: Lautstaerke nach Entfernung, Seite nach Blickrichtung
+pub fn Spiel.klang(s: Spiel, art: u32, x: f64, z: f64, st: f64) needs { Ton } {
+    if !s.e.ton { return }
+    let dx = x - s.kam.ort.x
+    let dz = z - s.kam.ort.z
+    let d = hypot(dx, dz)
+    let g = st / (1.0 + d / 22.0)
+    let v = s.kam.vor()
+    if g > 0.012 { Ton.spiele(art, g, klemm((dx * -v.z + dz * v.x) / (d + 4.0), -1.0, 1.0) * 0.8) }
+}
+/// Klang ohne Ort
+pub fn Spiel.klang0(s: Spiel, art: u32, st: f64) needs { Ton } { if s.e.ton && st > 0.012 { Ton.spiele(art, st, 0.0) } }
+pub fn Spiel.melde(mut s: Spiel, t: str) needs { W } { W.text("meldung", t)
+    W.stil("meldung", "opacity", "1")
+    s.meld_bis = s.uhr + 2.6 }
+pub fn einer(a: [str]) -> str needs { W } { a[min(zz() * a.len().to_f64(), a.len().to_f64() - 1.0).to_u64()].clone() }
+
+pub fn Spiel.ort(mut s: Spiel, x: f64, z: f64, th: f64) { s.b.x = x
+    s.b.z = z
+    s.b.th = th
+    s.b.U = 0.0
+    s.b.q = 0.0
+    s.b.r = 0.0
+    s.b.vy = 0.0
+    s.b.luft = 0.0
+    s.b.ok_da = false
+    s.see.welle.neu = true }
+
+/// Schaden am eigenen Boot; x, z = Treffpunkt in der Welt
+pub fn Spiel.schaden(mut s: Spiel, w_: f64, x: f64, z: f64) needs { W } {
+    let w = if s.gta.an { w_ * 0.8 } else { w_ }
+    s.b.hp = k01(s.b.hp - w)
+    s.rep_t = 0.0
+    let c = cos(s.b.th)
+    let si = -sin(s.b.th)
+    let dx = x - s.b.x
+    let dz = z - s.b.z
+    let u = klemm(dx * c + dz * si, -s.b.L / 2.0, s.b.L / 2.0)
+    let v = klemm(-dx * si + dz * c, -s.b.B / 2.0, s.b.B / 2.0)
+    s.k.ruettel = min(1.0, s.k.ruettel + w * 3.0 + 0.15)
+    W.tu("zittern", floor(min(80.0, 20.0 + w * 300.0)))
+    if s.b.typ != 0 { let st = min(1.0, s.b.beule[3] * 0.5 + w * 2.4)
+        s.b.beule = [u, 0.5, v, st]
+        return }
+    let n = s.eigen.nb
+    let i: u64 = 99
+    for k in 0..n { if hypot(s.eigen.bd[k * 4].to_f64() - u, s.eigen.bd[k * 4 + 2].to_f64() - v) < 0.8 { i = k } }
+    if i == 99 { i = if n < NBEULEN { n } else { (zz() * 13.99).to_u64() }
+        for k in 0u64..4 { s.eigen.bdr[i * 4 + k] = 0.0 }
+        if i + 1 > n { s.eigen.nb = i + 1 } }
+    let tief = min(0.42, 0.05 + w * 1.1)
+    let l0 = hypot(u * 0.35, v)
+    let l = if l0 == 0.0 { 1.0 } else { l0 }
+    let a = min(0.45, hypot(s.eigen.bdr[i * 4].to_f64(), s.eigen.bdr[i * 4 + 2].to_f64()) + tief)
+    let d: [f64; 4] = [u, 0.38 + zz() * 0.25, v, 0.75 + min(0.8, w * 3.0)]
+    let r: [f64; 4] = [-u * 0.35 / l * a, -a * 0.12, -v / l * a, min(1.3, s.eigen.bdr[i * 4 + 3].to_f64() + 0.35 + w * 2.5)]
+    for k in 0u64..4 { s.eigen.bd[i * 4 + k] = d[k].to_f32()
+        s.eigen.bdr[i * 4 + k] = r[k].to_f32() }
+}
+pub fn Spiel.repariere(mut s: Spiel) { s.b.hp = 1.0
+    s.b.beule = [0.0; 4]
+    s.b.brand = 0.0
+    s.b.russ = 0.0
+    s.eigen.nb = 0
+    s.eigen.russ = 0.0 }
+/// Zusammenstoss mit Boot i: v Tempo, x z Ort, nx nz Richtung, an = eigener Anteil
+fn Spiel.treffer(mut s: Spiel, i: u64, v: f64, x: f64, z: f64, nx: f64, nz: f64, an: f64) needs { G, W, Ton } {
+    if s.uhr - s.flotte.liste[i].letzt < 0.26 { return }
+    s.flotte.liste[i].letzt = s.uhr
+    let w = klemm((v - 1.2) * 0.030, 0.0, 0.5)
+    let b = s.flotte.liste[i]
+    let wb = w * 2.0 * an * (if TYP[b.typ].gross { 0.12 } else { 1.0 }) * (if s.gta.an { 1.5 } else { 1.0 })
+    if w > 0.015 {
+        s.schaden(w * 2.0 * (1.0 - an) * (if s.gta.an { 0.55 } else { 1.0 }), x, z)
+        let C = cos(b.th)
+        let S = sin(b.th)
+        let dx = x - b.x
+        let dz = z - b.z
+        let _ = s.flotte.beschaedige(i, wb, dx * C - dz * S, 0.45, dx * S + dz * C)
+        s.fx.krach(x, 0.7, z, nx, nz, klemm(v / 9.0, 0.15, 1.6))
+        s.klang(0, x, z, klemm(v / 10.0, 0.2, 1.3)) }
+    if s.gta.an { s.gta_gerammt(i, v)
+        return }
+    if s.flotte.liste[i].hp <= 0.0 { s.flotte.versenke(i)
+        s.melde(einer(["Das Boot sinkt! Die Wasserrettung holt die Leute ab.", "Versenkt. Das wird teuer."])) }
+    else if v > 3.0 { s.melde(einer(["Hoppla! Das gibt einen Versicherungsfall.", "Rechts vor links gilt auch am See.", "Den Lack zahlst du.", "Au. Das hat man bis Unterach gehört."])) }
+}
+/// gegen Steg, Haus oder Ufer gefahren
+fn Spiel.anprall(mut s: Spiel, v: f64, f: f64) needs { G, W, Ton } {
+    if v < 2.2 || s.uhr - s.anprall_t < 0.4 { return }
+    s.anprall_t = s.uhr
+    let c = cos(s.b.th)
+    let si = -sin(s.b.th)
+    let sg = vz1(f)
+    let x = s.b.x + c * s.b.L * 0.45 * sg
+    let z = s.b.z + si * s.b.L * 0.45 * sg
+    s.schaden(klemm((v - 2.0) * 0.030, 0.01, 0.45) * (if s.gta.an { 0.5 } else { 1.0 }), x, z)
+    s.fx.krach(x, 0.6, z, -c * sg, -si * sg, klemm(v / 9.0, 0.2, 1.4))
+    s.klang(0, x, z, klemm(v / 10.0, 0.2, 1.2))
+}
+/// Rauch, Reparatur am Steg und Abschleppen
+fn Spiel.schaden_update(mut s: Spiel, dt: f64) needs { G, W, Ton } {
+    let c = cos(s.b.th)
+    let si = -sin(s.b.th)
+    let hx = s.b.x - c * s.b.L * 0.32
+    let hz = s.b.z - si * s.b.L * 0.32
+    let hp = s.b.hp
+    if hp < 0.5 && zz() < dt * (1.0 - hp * 2.0) * 9.0 { s.fx.rauch(hx, s.b.y + 0.8, hz, 0.16 + hp * 0.5, 0.32 + (1.0 - hp) * 0.25, c * s.b.U, si * s.b.U) }
+    for i in 0..s.flotte.liste.len() { if s.flotte.liste[i].hp >= 0.5 { continue }
+        let b = s.flotte.liste[i]
+        if !b.weg && b.brand == 0.0 && b.sinkt <= 9.0 && abs(b.x - s.kam.ort.x) < 400.0 && abs(b.z - s.kam.ort.z) < 400.0 && zz() < dt * 6.0 * (1.0 - b.hp) { s.fx.rauch(b.x, 1.0 + b.hy, b.z, 0.12 + 0.3 * b.hp, 0.5, 0.0, 0.0) } }
+    if s.gta.an { return }
+    if hp < 1.0 && abs(s.b.U) < 0.7 && (s.welt.steg_ab(s.b.x, s.b.z) < 4.5 || hypot(s.b.x - BAR_X, s.b.z - BAR_Z) < 12.0) { s.rep_t += dt
+        if s.rep_t > 2.5 { s.repariere()
+            s.melde("Am Steg repariert. Wie neu!")
+            s.klang0(11, 1.0) } } else { s.rep_t = 0.0 }
+    if s.b.hp <= 0.0 && !s.schlepp { s.schlepp = true
+        s.melde("Boot leckgeschlagen. Die Wasserrettung schleppt dich zur Sail-in-Bar.")
+        W.klasse("blende", "zu", 1)
+        s.spaeter(2.2, U_SCHLEPP, 0.0, 0.0) }
+}
+
+/// Hoehe unter einem Punkt des Boots: Welle oder Schanze
+fn Spiel.unter(s: Spiel, f: f64, q: f64, c: f64, si: f64) -> f64 {
+    let x = s.b.x + c * f - si * q
+    let z = s.b.z + si * f + c * q
+    let h = s.see.hoehe(x, z, s.T)
+    if s.gta.an { max(h, s.gta.rampe(x, z)) } else { h }
+}
+pub fn Spiel.fahren(mut s: Spiel, dt: f64, g_: f64, l_: f64) needs { G, W, Ton } {
+    let g = if s.menu.offen { 0.0 } else { g_ }
+    let l = if s.menu.offen { 0.0 } else { l_ }
+    let hl = s.b.L * 0.46
+    let hb = s.b.B * 0.42
+    if s.b.ark { let A = s.b.ark_v
+        let a = A / 2.3
+        let vm = abs(s.b.U)
+        let tu: f64 = if s.b.tu { 1.32 } else { 1.0 }
+        let heil: f64 = if s.b.hp < 0.3 { 0.72 } else { 1.0 }
+        s.b.gas += klemm(g - s.b.gas, -dt * 2.6, dt * 2.6)
+        s.b.ruder += klemm(l - s.b.ruder, -dt * 3.6, dt * 3.6)
+        if s.b.luft == 0.0 { let o = A * tu * heil
+            s.b.U += (s.b.gas * (if s.b.gas < 0.0 && s.b.U < 1.0 { 0.32 } else { 1.0 }) * a * (if s.b.tu { 1.7 } else { 1.0 }) - s.b.U * vm * a / (o * o) - s.b.U * 0.05) * dt
+            let w = k01(vm / 3.5) * vz1(s.b.U) + (if vm < 3.5 { 0.35 * abs(s.b.gas) } else { 0.0 })
+            s.b.r += (s.b.ruder * w * mix(s.b.wendig, 0.62, k01(vm / A)) - s.b.r) * dt * 3.4
+            s.b.q += (-s.b.r * s.b.U * 0.85 - s.b.q * 1.7) * dt } else { s.b.r *= exp(-dt * 0.4) }
+        s.b.P = abs(s.b.gas) * A * 7.0
+        s.b.th += s.b.r * dt }
+    else { let (kw, eff, schub) = MOTOR[if s.b.tu { 2 } else { s.e.motor }]
+        let g2 = if s.e.plane { 0.0 } else if s.b.hp < 0.35 { g * 0.6 } else { g }
+        s.b.gas += klemm(g2 - s.b.gas, -dt * 1.3, dt * 1.3)
+        s.b.ruder += klemm(l - s.b.ruder, -dt * 2.6, dt * 2.6)
+        let v = abs(s.b.U)
+        let gas = s.b.gas
+        let W_ = mix(127.0 * v * v, 900.0 + 11.6 * v * v, sm(3.6, 6.5, v))
+        let pn = kw * 1000.0 * (if gas < 0.0 { 0.45 } else { 1.0 }) * pow(abs(gas), 1.5)
+        let S = min(pn * eff / (v + 1.6), schub * pow(abs(gas), 0.8)) * vz(gas)
+        s.b.P = pn / 1000.0 * k01(0.25 + v / 6.0 + 0.5)
+        s.b.akku = max(0.0, s.b.akku - s.b.P * dt / 3600.0 / 8.0 * 0.7)
+        if s.b.akku <= 0.0 { s.b.akku = 1.0
+            s.melde("Akku leer – Landstrom gibt es hier gratis, wieder voll.") }
+        s.b.U += (S - vz(s.b.U) * W_ - s.b.U * 25.0 - s.b.U * abs(s.b.r) * 330.0) / 1100.0 * dt
+        let wirk = k01(abs(s.b.U) / 2.6) * vz1(s.b.U) + k01(gas) * 0.35
+        let grenz = 0.62 / (1.0 + max(0.0, v - 5.0) * 0.055)
+        s.b.r += (s.b.ruder * wirk * grenz * (1.05 - 0.35 * sm(3.0, 6.0, v)) - s.b.r) * dt * 1.7
+        s.b.q += (-s.b.r * s.b.U * 0.55 - s.b.q * 2.1) * dt
+        s.b.th += s.b.r * dt }
+    let c = cos(s.b.th)
+    let si = -sin(s.b.th)
+    s.b.x += (c * s.b.U - si * s.b.q) * dt
+    s.b.z += (si * s.b.U + c * s.b.q) * dt
+    // Grund und Stege
+    if !(s.b.luft > 0.0 && s.b.y > 2.4) { for (f, q) in [(hl, 0.0f64), (0.0f64, hb), (0.0f64, -hb), (-hl * 0.93, 0.0f64)] {
+        let x = s.b.x + c * f - si * q
+        let z = s.b.z + si * f + c * q
+        let h = s.welt.hoehe(x, z)
+        if h > -0.42 { let gx = s.welt.hoehe(x + 6.0, z) - s.welt.hoehe(x - 6.0, z)
+            let gz = s.welt.hoehe(x, z + 6.0) - s.welt.hoehe(x, z - 6.0)
+            let n0 = hypot(gx, gz)
+            let n = if n0 == 0.0 { 1.0 } else { n0 }
+            s.b.x -= gx / n * dt * 1.5
+            s.b.z -= gz / n * dt * 1.5
+            if s.b.U * (gx * c + gz * si) * vz1(f) > 0.0 { if h > -0.15 { s.anprall(abs(s.b.U) * 0.8, vz1(f)) }
+                s.b.U *= exp(-dt * (if s.b.ark { 9.0 } else { 7.0 })) }
+            if abs(s.b.U) > 0.8 && !s.gta.an { s.melde("Achtung, seicht!") } }
+        let (d, dx, dz) = s.welt.steg(x, z)
+        if d < 0.95 + (if f != 0.0 { 0.25 } else { 0.15 }) { let t = 1.15 - d
+            s.b.x += dx * t * min(1.0, dt * 9.0)
+            s.b.z += dz * t * min(1.0, dt * 9.0)
+            let an = s.b.U * (c * dx + si * dz)
+            if an < 0.0 { if s.b.y < 1.6 { s.anprall(-an, vz1(f)) }
+                s.b.U *= exp(-dt * 9.0) } } } }
+    let stoss = false
+    if s.b.y < 3.0 { for (f, q) in [(hl, 0.0f64), (-hl, 0.0f64), (hl * 0.35, hb), (hl * 0.35, -hb), (-hl * 0.7, hb), (-hl * 0.7, -hb)] {
+        if s.welt.im_haus(s.b.x + c * f - si * q, s.b.z + si * f + c * q, 0.0) {
+            if s.b.ok_da { s.anprall(abs(s.b.U), f)
+                s.b.x = s.b.ok[0]
+                s.b.z = s.b.ok[1]
+                s.b.th = s.b.ok[2]
+                s.b.U *= -0.25
+                s.b.q = 0.0
+                s.b.r = 0.0 }
+            stoss = true
+            break } } }
+    if !stoss { s.b.ok = [s.b.x, s.b.z, s.b.th]
+        s.b.ok_da = true }
+    s.stoss(c, si, dt)
+    // Lage auf der Welle
+    let v = abs(s.b.U)
+    let hv = s.unter(hl * 0.75, 0.0, c, si)
+    let hh = s.unter(-hl * 0.75, 0.0, c, si)
+    let hL = s.unter(0.0, -hb * 0.9, c, si)
+    let hr = s.unter(0.0, hb * 0.9, c, si)
+    let plan = sm(4.2, 8.0, v)
+    let y0 = (hv + hh + hL + hr) / 4.0 * 0.9 + 0.12 * plan - 0.03 * sm(1.5, 4.0, v) * (1.0 - plan)
+    let bu = (v - 5.3) / 2.0
+    let n0 = atan2(hv - hh, hl * 1.5) * (if hv - hh > 0.5 { 1.0 } else { 0.75 }) + 0.058 * exp(-(bu * bu)) + 0.036 * plan + 0.016 * sm(1.0, 3.5, v) + klemm(s.b.gas, -1.0, 1.0) * 0.012
+    let r0 = atan2(hL - hr, hb * 1.8) * 0.6 * (1.0 - 0.4 * plan) - klemm(s.b.r * s.b.U * (0.045 + 0.012 * plan) * (if s.b.ark { 0.55 } else { 1.0 }), -0.30, 0.30)
+    if s.b.luft > 0.0 { s.b.luft += dt
+        s.b.vy -= 10.5 * dt
+        s.b.y += s.b.vy * dt
+        n0 = s.b.nick - dt * 0.32
+        r0 = s.b.roll - s.b.ruder * dt * 1.2
+        if s.b.y <= y0 && s.b.vy < 0.0 { let st = -s.b.vy
+            if s.gta.an { s.gta_gelandet(s.b.luft, st) }
+            s.fx.spritzer(s.b.x, 0.1, s.b.z, klemm(st / 3.0, 0.6, 2.6))
+            s.klang(1, s.b.x, s.b.z, 1.0)
+            s.b.y = y0
+            s.b.vy = -st * 0.12
+            s.b.luft = 0.0
+            s.k.ruettel = min(1.0, st * 0.09) } }
+    else { if s.b.ark && s.b.vy > 2.2 && s.b.y > y0 + 0.22 { s.b.luft = dt }
+        s.b.vy += ((y0 - s.b.y) * 55.0 - s.b.vy * 9.0) * dt
+        s.b.y += s.b.vy * dt }
+    s.b.nick += (n0 - s.b.nick) * min(1.0, dt * (if hv - hh > 0.5 { 12.0 } else { 5.0 }))
+    s.b.roll += (r0 - s.b.roll) * min(1.0, dt * 4.5)
+    s.eigen.prop = rest(s.eigen.prop + s.b.gas * dt * 40.0, ZPI)
+}
+/// Boden unter der Figur, Stege tragen sie
+fn Spiel.tritt(s: Spiel) -> f64 { let b = s.welt.boden(s.f.x, s.f.z)
+    if s.welt.steg_ab(s.f.x, s.f.z) < 1.0 { max(0.73, b) } else { b } }
+pub fn Spiel.laufen(mut s: Spiel, dt: f64, g_: f64, l: f64) needs { G, W } {
+    let tief = s.tritt()
+    let nass = tief < -1.15
+    if nass != (s.f.modus == 2) { s.figur_modus(if nass { 2 } else { 1 }) }
+    s.f.th += l * dt * 2.1
+    let schnell = s.tasten[T_UM] || s.f.renn
+    let v = if nass { if schnell { 1.75 } else { 1.25 } } else if schnell { 4.4 } else { 1.55 }
+    let g = if g_ < 0.0 { g_ * 0.45 } else { g_ }
+    s.f.v += (g * v - s.f.v) * min(1.0, dt * 5.0)
+    let ax = s.f.x
+    let az = s.f.z
+    s.f.x += sin(s.f.th) * s.f.v * dt
+    s.f.z += cos(s.f.th) * s.f.v * dt
+    if s.tritt() - tief > 0.9 || s.welt.im_haus(s.f.x, s.f.z, 0.0) || (im_weg(s.f.x, s.f.z) && !im_weg(ax, az)) { s.f.x = ax
+        s.f.z = az
+        s.f.v = 0.0 }
+    let nb = max(s.tritt(), -1.2)
+    s.f.y += ((if nass { s.see.hoehe(s.f.x, s.f.z, s.T) - 1.02 } else { nb }) - s.f.y) * min(1.0, dt * 8.0)
+    s.f.dreh = l
+}
+/// fester Kasten (Bar, Badeinsel): schiebt das Boot hinaus
+fn Spiel.kasten(mut s: Spiel, X: f64, Z: f64, th: f64, a: f64, b: f64, c: f64, si: f64, dt: f64) needs { G, W, Ton } {
+    let hl = s.b.L / 2.0
+    let C = cos(th)
+    let S = sin(th)
+    for f in [hl - 0.05, 0.0, 0.05 - hl] {
+        let dx = s.b.x + c * f - X
+        let dz = s.b.z + si * f - Z
+        let u = dx * C - dz * S
+        let v = dx * S + dz * C
+        let ex = a + 0.9 - abs(u)
+        let ez = b + 0.9 - abs(v)
+        if ex <= 0.0 || ez <= 0.0 { continue }
+        let p = if ex < ez { vz(u) * ex } else { 0.0 }
+        let q = if ex < ez { 0.0 } else { vz(v) * ez }
+        let t = min(1.0, dt * 9.0)
+        let nx = p * C + q * S
+        let nz = -p * S + q * C
+        s.b.x += nx * t
+        s.b.z += nz * t
+        let l0 = hypot(nx, nz)
+        let an = s.b.U * (c * nx + si * nz) / (if l0 == 0.0 { 1.0 } else { l0 })
+        if an < 0.0 { if an < -2.2 { s.anprall(-an, f) }
+            s.b.U *= exp(-dt * 9.0) } }
+}
+/// Zusammenstoesse des eigenen Boots mit allen anderen (drei Kreise gegen Kasten)
+fn Spiel.stoss(mut s: Spiel, c: f64, si: f64, dt: f64) needs { G, W, Ton } {
+    let hl = s.b.L / 2.0
+    let rb = s.b.B / 2.0
+    for i in 0..s.flotte.liste.len() {
+        let w0 = hl + 16.0
+        if abs(s.flotte.liste[i].x - s.b.x) > w0 || abs(s.flotte.liste[i].z - s.b.z) > w0 { continue }
+        let b = s.flotte.liste[i]
+        if b.weg || b.sinkt > 3.0 || b.hy > 1.4 || s.b.y > 1.6 { continue }
+        let Y = TYP[b.typ]
+        let w = hl + Y.L / 2.0 + 1.0
+        if abs(b.x - s.b.x) > w || abs(b.z - s.b.z) > w { continue }
+        let C = cos(b.th)
+        let S = sin(b.th)
+        let a = Y.L / 2.0 * b.g * 0.93
+        let h = Y.B / 2.0 * b.g * 0.9
+        let best: f64 = 0.0
+        let nx: f64 = 0.0
+        let nz: f64 = 0.0
+        let kx: f64 = 0.0
+        let kz: f64 = 0.0
+        for f in [hl - rb, 0.0, rb - hl] {
+            let px = s.b.x + c * f - b.x
+            let pz = s.b.z + si * f - b.z
+            let u = px * C - pz * S
+            let v = px * S + pz * C
+            let cu = klemm(u, -a, a)
+            let e = max(0.0, cu / a)
+            let hq = h * (1.0 - 0.55 * e * e)
+            let cv = klemm(v, -hq, hq)
+            let ou = u - cu
+            let ov = v - cv
+            let l = hypot(ou, ov)
+            let t = rb - l
+            if l < 1e-3 { ov = vz1(v)
+                ou = 0.0
+                t = rb + hq - abs(v)
+                l = 1.0 }
+            if t > best { best = t
+                ou /= l
+                ov /= l
+                nx = ou * C + ov * S
+                nz = -ou * S + ov * C
+                kx = b.x + cu * C + cv * S
+                kz = b.z - cu * S + cv * C } }
+        if best == 0.0 { continue }
+        let mb = if Y.gross { 60000.0 } else { Y.L * Y.B * 110.0 }
+        let an = mb / (mb + s.b.L * s.b.B * 110.0)
+        s.b.x += nx * best * an
+        s.b.z += nz * best * an
+        if !b.boje { b.x -= nx * best * (1.0 - an)
+            b.z -= nz * best * (1.0 - an) }
+        let vx = c * s.b.U - (C * b.v + b.px)
+        let vz_ = si * s.b.U - (-S * b.v + b.pz)
+        let vn = vx * nx + vz_ * nz
+        if vn < 0.0 { let J = -1.25 * vn * an
+            s.b.U += J * (c * nx + si * nz)
+            s.b.q += J * (-si * nx + c * nz) * 0.6
+            s.b.r -= J * ((kx - s.b.x) * nz - (kz - s.b.z) * nx) * 0.028
+            let j = 1.25 * vn * (1.0 - an)
+            b.px += nx * j
+            b.pz += nz * j
+            b.pr += ((kx - b.x) * nz - (kz - b.z) * nx) * -j * 0.05 }
+        s.flotte.liste[i] = b
+        if vn < -1.2 { s.treffer(i, -vn, kx, kz, nx, nz, an) }
+    }
+    if hypot(s.b.x - BAR_X, s.b.z - BAR_Z) < 40.0 { s.kasten(BAR_X, BAR_Z, BAR_TH, 5.3, 2.8, c, si, dt) }
+    for k in 0..s.flotte.inseln.len() { let q = s.flotte.inseln[k]
+        if abs(q[0] - s.b.x) < 12.0 && abs(q[1] - s.b.z) < 12.0 { s.kasten(q[0], q[1], q[2], 1.5, 1.5, c, si, dt) } }
+}

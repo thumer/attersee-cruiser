@@ -1,0 +1,255 @@
+// Vektoren, Quaternionen, Matrizen (spaltenweise wie in OpenGL), Zufall. Rechnet in f64, die Grafik bekommt f32.
+namespace cruiser
+
+pub const PI: f64 = 3.141592653589793
+pub const ZPI: f64 = 6.283185307179586
+
+pub fn sin(x: f64) -> f64 { std.f64.sin(x) }
+pub fn cos(x: f64) -> f64 { std.f64.cos(x) }
+pub fn sqrt(x: f64) -> f64 { std.f64.sqrt(x) }
+pub fn abs(x: f64) -> f64 { std.f64.abs(x) }
+pub fn exp(x: f64) -> f64 { std.f64.exp(x) }
+pub fn pow(x: f64, y: f64) -> f64 { std.f64.pow(x, y) }
+pub fn atan2(y: f64, x: f64) -> f64 { std.f64.atan2(y, x) }
+pub fn floor(x: f64) -> f64 { std.f64.floor(x) }
+pub fn hypot(x: f64, y: f64) -> f64 { std.f64.sqrt(x * x + y * y) }
+pub fn hypot3(x: f64, y: f64, z: f64) -> f64 { std.f64.sqrt(x * x + y * y + z * z) }
+@inline pub fn min(a: f64, b: f64) -> f64 { if a < b { a } else { b } }
+@inline pub fn max(a: f64, b: f64) -> f64 { if a > b { a } else { b } }
+@inline pub fn klemm(x: f64, a: f64, b: f64) -> f64 { if x < a { a } else if x > b { b } else { x } }
+@inline pub fn k01(x: f64) -> f64 { if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x } }
+@inline pub fn mix(a: f64, b: f64, t: f64) -> f64 { a + (b - a) * t }
+@inline pub fn sm(a: f64, b: f64, x: f64) -> f64 { let t = k01((x - a) / (b - a))
+    t * t * (3.0 - 2.0 * t) }
+@inline pub fn vz(x: f64) -> f64 { if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 } }
+@inline pub fn vz1(x: f64) -> f64 { if x < 0.0 { -1.0 } else { 1.0 } }
+/// kuerzester Weg zwischen zwei Winkeln
+pub fn wdiff(a: f64) -> f64 { atan2(sin(a), cos(a)) }
+/// Rest wie in GLSL (immer >= 0)
+pub fn rest(x: f64, m: f64) -> f64 { x - m * floor(x / m) }
+
+@derive(Copy)
+pub struct V3 { x: f64 = 0.0, y: f64 = 0.0, z: f64 = 0.0 }
+@inline pub fn v3(x: f64, y: f64, z: f64) -> V3 { V3 { x, y, z } }
+@inline pub fn V3.plus(a: V3, b: V3) -> V3 { v3(a.x + b.x, a.y + b.y, a.z + b.z) }
+@inline pub fn V3.minus(a: V3, b: V3) -> V3 { v3(a.x - b.x, a.y - b.y, a.z - b.z) }
+@inline pub fn V3.mal(a: V3, s: f64) -> V3 { v3(a.x * s, a.y * s, a.z * s) }
+@inline pub fn V3.plusmal(a: V3, b: V3, s: f64) -> V3 { v3(a.x + b.x * s, a.y + b.y * s, a.z + b.z * s) }
+@inline pub fn V3.dot(a: V3, b: V3) -> f64 { a.x * b.x + a.y * b.y + a.z * b.z }
+@inline pub fn V3.kreuz(a: V3, b: V3) -> V3 { v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x) }
+@inline pub fn V3.laenge(a: V3) -> f64 { sqrt(a.x * a.x + a.y * a.y + a.z * a.z) }
+pub fn V3.norm(a: V3) -> V3 { let l = a.laenge()
+    if l > 1e-300 { a.mal(1.0 / l) } else { a } }
+@inline pub fn V3.zu(a: V3, b: V3, t: f64) -> V3 { v3(mix(a.x, b.x, t), mix(a.y, b.y, t), mix(a.z, b.z, t)) }
+pub fn V3.abstand(a: V3, b: V3) -> f64 { a.minus(b).laenge() }
+
+@derive(Copy)
+pub struct Q { x: f64 = 0.0, y: f64 = 0.0, z: f64 = 0.0, w: f64 = 1.0 }
+pub fn q4(x: f64, y: f64, z: f64, w: f64) -> Q { Q { x, y, z, w } }
+pub fn Q.mal(a: Q, b: Q) -> Q {
+    Q { x: a.x * b.w + a.w * b.x + a.y * b.z - a.z * b.y, y: a.y * b.w + a.w * b.y + a.z * b.x - a.x * b.z,
+        z: a.z * b.w + a.w * b.z + a.x * b.y - a.y * b.x, w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z }
+}
+pub fn Q.konj(a: Q) -> Q { Q { x: -a.x, y: -a.y, z: -a.z, w: a.w } }
+pub fn Q.norm(a: Q) -> Q { let l = sqrt(a.x * a.x + a.y * a.y + a.z * a.z + a.w * a.w)
+    if l < 1e-300 { Q {} } else { let k = 1.0 / l
+        Q { x: a.x * k, y: a.y * k, z: a.z * k, w: a.w * k } } }
+pub fn Q.dreh(q: Q, v: V3) -> V3 {
+    let tx = 2.0 * (q.y * v.z - q.z * v.y)
+    let ty = 2.0 * (q.z * v.x - q.x * v.z)
+    let tz = 2.0 * (q.x * v.y - q.y * v.x)
+    v3(v.x + q.w * tx + q.y * tz - q.z * ty, v.y + q.w * ty + q.z * tx - q.x * tz, v.z + q.w * tz + q.x * ty - q.y * tx)
+}
+pub fn qachse(a: V3, w: f64) -> Q { let s = sin(w * 0.5)
+    Q { x: a.x * s, y: a.y * s, z: a.z * s, w: cos(w * 0.5) } }
+pub fn qx(w: f64) -> Q { Q { x: sin(w * 0.5), w: cos(w * 0.5) } }
+pub fn qy(w: f64) -> Q { Q { y: sin(w * 0.5), w: cos(w * 0.5) } }
+pub fn qz(w: f64) -> Q { Q { z: sin(w * 0.5), w: cos(w * 0.5) } }
+/// Euler-Reihenfolgen wie three.js: R = R1*R2*R3
+pub fn qxyz(x: f64, y: f64, z: f64) -> Q { qx(x).mal(qy(y)).mal(qz(z)) }
+pub fn qyzx(x: f64, y: f64, z: f64) -> Q { qy(y).mal(qz(z)).mal(qx(x)) }
+pub fn qyxz(x: f64, y: f64, z: f64) -> Q { qy(y).mal(qx(x)).mal(qz(z)) }
+/// kuerzeste Drehung von a nach b (Einheitsvektoren)
+pub fn qvon(a: V3, b: V3) -> Q {
+    let r = a.dot(b) + 1.0
+    if r < 1e-9 { if abs(a.x) > abs(a.z) { q4(-a.y, a.x, 0.0, 0.0).norm() } else { q4(0.0, -a.z, a.y, 0.0).norm() } }
+    else { let c = a.kreuz(b)
+        q4(c.x, c.y, c.z, r).norm() }
+}
+pub fn Q.zu(a: Q, b_: Q, t: f64) -> Q {
+    if t <= 0.0 { return a }
+    if t >= 1.0 { return b_ }
+    let b = b_
+    let c = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w
+    if c < 0.0 { b = Q { x: -b.x, y: -b.y, z: -b.z, w: -b.w }
+        c = -c }
+    let s0 = 1.0 - t
+    let s1 = t
+    if c < 0.9995 { let th = std.f64.acos(c)
+        let s = sin(th)
+        s0 = sin((1.0 - t) * th) / s
+        s1 = sin(t * th) / s }
+    q4(a.x * s0 + b.x * s1, a.y * s0 + b.y * s1, a.z * s0 + b.z * s1, a.w * s0 + b.w * s1).norm()
+}
+
+@derive(Copy)
+pub struct M4 { m: [f64; 16] }
+pub fn m4id() -> M4 { M4 { m: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0] } }
+pub fn M4.mal(a: M4, b: M4) -> M4 {
+    let r = m4id()
+    for c in 0u64..4 {
+        let b0 = b.m[c * 4]
+        let b1 = b.m[c * 4 + 1]
+        let b2 = b.m[c * 4 + 2]
+        let b3 = b.m[c * 4 + 3]
+        for z in 0u64..4 { r.m[c * 4 + z] = a.m[z] * b0 + a.m[4 + z] * b1 + a.m[8 + z] * b2 + a.m[12 + z] * b3 }
+    }
+    r
+}
+pub fn m4trs(t: V3, q: Q, s: V3) -> M4 {
+    let xx = q.x * 2.0 * q.x
+    let xy = q.x * 2.0 * q.y
+    let xz = q.x * 2.0 * q.z
+    let yy = q.y * 2.0 * q.y
+    let yz = q.y * 2.0 * q.z
+    let zz = q.z * 2.0 * q.z
+    let wx = q.w * 2.0 * q.x
+    let wy = q.w * 2.0 * q.y
+    let wz = q.w * 2.0 * q.z
+    M4 { m: [(1.0 - yy - zz) * s.x, (xy + wz) * s.x, (xz - wy) * s.x, 0.0,
+        (xy - wz) * s.y, (1.0 - xx - zz) * s.y, (yz + wx) * s.y, 0.0,
+        (xz + wy) * s.z, (yz - wx) * s.z, (1.0 - xx - yy) * s.z, 0.0, t.x, t.y, t.z, 1.0] }
+}
+pub fn m4tq(t: V3, q: Q) -> M4 { m4trs(t, q, v3(1.0, 1.0, 1.0)) }
+pub fn m4ort(x: f64, y: f64, z: f64) -> M4 { let r = m4id()
+    r.m[12] = x
+    r.m[13] = y
+    r.m[14] = z
+    r }
+@inline pub fn M4.punkt(a: M4, v: V3) -> V3 {
+    v3(a.m[0] * v.x + a.m[4] * v.y + a.m[8] * v.z + a.m[12], a.m[1] * v.x + a.m[5] * v.y + a.m[9] * v.z + a.m[13], a.m[2] * v.x + a.m[6] * v.y + a.m[10] * v.z + a.m[14])
+}
+@inline pub fn M4.richt(a: M4, v: V3) -> V3 {
+    v3(a.m[0] * v.x + a.m[4] * v.y + a.m[8] * v.z, a.m[1] * v.x + a.m[5] * v.y + a.m[9] * v.z, a.m[2] * v.x + a.m[6] * v.y + a.m[10] * v.z)
+}
+pub fn M4.ort(a: M4) -> V3 { v3(a.m[12], a.m[13], a.m[14]) }
+/// Drehanteil einer Matrix ohne Skalierung
+pub fn M4.quat(a: M4) -> Q {
+    let sx = hypot3(a.m[0], a.m[1], a.m[2])
+    let sy = hypot3(a.m[4], a.m[5], a.m[6])
+    let sz = hypot3(a.m[8], a.m[9], a.m[10])
+    let r00 = a.m[0] / sx
+    let r10 = a.m[1] / sx
+    let r20 = a.m[2] / sx
+    let r01 = a.m[4] / sy
+    let r11 = a.m[5] / sy
+    let r21 = a.m[6] / sy
+    let r02 = a.m[8] / sz
+    let r12 = a.m[9] / sz
+    let r22 = a.m[10] / sz
+    let t = r00 + r11 + r22
+    if t > 0.0 { let s = 0.5 / sqrt(t + 1.0)
+        q4((r21 - r12) * s, (r02 - r20) * s, (r10 - r01) * s, 0.25 / s) }
+    else if r00 > r11 && r00 > r22 { let s = 2.0 * sqrt(1.0 + r00 - r11 - r22)
+        q4(0.25 * s, (r01 + r10) / s, (r02 + r20) / s, (r21 - r12) / s) }
+    else if r11 > r22 { let s = 2.0 * sqrt(1.0 + r11 - r00 - r22)
+        q4((r01 + r10) / s, 0.25 * s, (r12 + r21) / s, (r02 - r20) / s) }
+    else { let s = 2.0 * sqrt(1.0 + r22 - r00 - r11)
+        q4((r02 + r20) / s, (r12 + r21) / s, 0.25 * s, (r10 - r01) / s) }
+}
+pub fn M4.umkehr(a: M4) -> M4 {
+    let m = a.m
+    let b00 = m[0] * m[5] - m[1] * m[4]
+    let b01 = m[0] * m[6] - m[2] * m[4]
+    let b02 = m[0] * m[7] - m[3] * m[4]
+    let b03 = m[1] * m[6] - m[2] * m[5]
+    let b04 = m[1] * m[7] - m[3] * m[5]
+    let b05 = m[2] * m[7] - m[3] * m[6]
+    let b06 = m[8] * m[13] - m[9] * m[12]
+    let b07 = m[8] * m[14] - m[10] * m[12]
+    let b08 = m[8] * m[15] - m[11] * m[12]
+    let b09 = m[9] * m[14] - m[10] * m[13]
+    let b10 = m[9] * m[15] - m[11] * m[13]
+    let b11 = m[10] * m[15] - m[11] * m[14]
+    let d = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06
+    let k = if d == 0.0 { 0.0 } else { 1.0 / d }
+    M4 { m: [(m[5] * b11 - m[6] * b10 + m[7] * b09) * k, (m[2] * b10 - m[1] * b11 - m[3] * b09) * k, (m[13] * b05 - m[14] * b04 + m[15] * b03) * k, (m[10] * b04 - m[9] * b05 - m[11] * b03) * k,
+        (m[6] * b08 - m[4] * b11 - m[7] * b07) * k, (m[0] * b11 - m[2] * b08 + m[3] * b07) * k, (m[14] * b02 - m[12] * b05 - m[15] * b01) * k, (m[8] * b05 - m[10] * b02 + m[11] * b01) * k,
+        (m[4] * b10 - m[5] * b08 + m[7] * b06) * k, (m[1] * b08 - m[0] * b10 - m[3] * b06) * k, (m[12] * b04 - m[13] * b02 + m[15] * b00) * k, (m[9] * b02 - m[8] * b04 - m[11] * b00) * k,
+        (m[5] * b07 - m[4] * b09 - m[6] * b06) * k, (m[0] * b09 - m[1] * b07 + m[2] * b06) * k, (m[13] * b01 - m[12] * b03 - m[14] * b00) * k, (m[8] * b03 - m[9] * b01 + m[10] * b00) * k] }
+}
+pub fn m4persp(fov: f64, seite: f64, n: f64, f: f64) -> M4 {
+    let t = 1.0 / std.f64.tan(fov * PI / 360.0)
+    M4 { m: [t / seite, 0.0, 0.0, 0.0, 0.0, t, 0.0, 0.0, 0.0, 0.0, -(f + n) / (f - n), -1.0, 0.0, 0.0, -2.0 * f * n / (f - n), 0.0] }
+}
+pub fn m4ortho(l: f64, r: f64, u: f64, o: f64, n: f64, f: f64) -> M4 {
+    M4 { m: [2.0 / (r - l), 0.0, 0.0, 0.0, 0.0, 2.0 / (o - u), 0.0, 0.0, 0.0, 0.0, -2.0 / (f - n), 0.0, -(r + l) / (r - l), -(o + u) / (o - u), -(f + n) / (f - n), 1.0] }
+}
+/// Drehung einer Kamera (blickt entlang -z), die von `von` nach `nach` schaut
+pub fn qblick(von: V3, nach: V3, hoch: V3) -> Q {
+    let z = von.minus(nach)
+    if z.laenge() < 1e-9 { z = v3(0.0, 0.0, 1.0) }
+    z = z.norm()
+    let x = hoch.kreuz(z)
+    if x.laenge() < 1e-6 { z = z.plus(v3(0.0001, 0.0, 0.0001)).norm()
+        x = hoch.kreuz(z) }
+    x = x.norm()
+    let y = z.kreuz(x)
+    let m = M4 { m: [x.x, x.y, x.z, 0.0, y.x, y.y, y.z, 0.0, z.x, z.y, z.z, 0.0, 0.0, 0.0, 0.0, 1.0] }
+    m.quat()
+}
+pub fn M4.f32(a: M4) -> [f32; 16] { let r: [f32; 16] = [0.0; 16]
+    for i in 0u64..16 { r[i] = a.m[i].to_f32() }
+    r }
+
+/// Zufall wie im Original (Lehmer), damit Haeuser und Boote gleich aussehen
+@derive(Copy)
+pub struct Zufall { s: u64 }
+pub fn zufall(s: u64) -> Zufall { Zufall { s } }
+pub fn Zufall.neu(mut z: Zufall) -> f64 { z.s = z.s * 16807 % 2147483647
+    z.s.to_f64() / 2147483647.0 }
+pub fn Zufall.wahl(mut z: Zufall, n: u64) -> u64 { let i = (z.neu() * n.to_f64()).to_u64()
+    if i >= n { n - 1 } else { i } }
+
+/// Halbebenen des Sichtkegels, kamerarelativ
+@derive(Copy)
+pub struct Kegel { e: [f64; 24] }
+pub fn kegel(vp: M4) -> Kegel {
+    let k = Kegel { e: [0.0; 24] }
+    for i in 0u64..6 {
+        let a = i / 2
+        let s: f64 = if i % 2 == 0 { 1.0 } else { -1.0 }
+        let x = vp.m[3] + s * vp.m[a]
+        let y = vp.m[7] + s * vp.m[4 + a]
+        let z = vp.m[11] + s * vp.m[8 + a]
+        let w = vp.m[15] + s * vp.m[12 + a]
+        let l = hypot3(x, y, z)
+        k.e[i * 4] = x / l
+        k.e[i * 4 + 1] = y / l
+        k.e[i * 4 + 2] = z / l
+        k.e[i * 4 + 3] = w / l
+    }
+    k
+}
+pub fn Kegel.sieht(k: Kegel, x: f64, y: f64, z: f64, r: f64) -> bool {
+    for i in 0u64..6 { if k.e[i * 4] * x + k.e[i * 4 + 1] * y + k.e[i * 4 + 2] * z + k.e[i * 4 + 3] < -r { return false } }
+    true
+}
+
+test "Umkehrmatrix" {
+    let a = m4trs(v3(1.0, 2.0, 3.0), qyzx(0.3, 1.1, -0.4), v3(1.0, 1.5, 2.0))
+    let b = a.mal(a.umkehr())
+    let e: f64 = 0.0
+    for i in 0u64..16 { let soll: f64 = if i % 5 == 0 { 1.0 } else { 0.0 }
+        e += abs(b.m[i] - soll) }
+    assert e < 1e-9
+}
+test "Quaternion aus Matrix" {
+    let q = qyzx(0.3, 2.1, -0.4)
+    let r = m4trs(v3(0.0, 0.0, 0.0), q, v3(1.0, 1.0, 1.0)).quat()
+    assert abs(abs(q.x * r.x + q.y * r.y + q.z * r.z + q.w * r.w) - 1.0) < 1e-9
+}
+test "Zufall wie im Original" {
+    let z = zufall(5)
+    assert abs(z.neu() - 84035.0 / 2147483647.0) < 1e-12
+}

@@ -1,0 +1,329 @@
+// Berechnete Bewegung der Figur: Gehen, Laufen, Kraulen, Wassertreten, Wurf und Entern. Figurenraum: x links, y oben, z vorne.
+namespace cruiser
+
+const KNO: [str; 19] = ["becken", "bauch", "brust", "hals", "kopf", "schulter.L", "schulter.R", "oberarm.L", "oberarm.R", "unterarm.L", "unterarm.R", "hand.L", "hand.R",
+    "oberschenkel.L", "oberschenkel.R", "unterschenkel.L", "unterschenkel.R", "fuss.L", "fuss.R"]
+const FIN: [str; 24] = ["k0.L", "k1.L", "k2.L", "k0.R", "k1.R", "k2.R", "m0.L", "m1.L", "m2.L", "m0.R", "m1.R", "m2.R", "r0.L", "r1.L", "r2.L", "r0.R", "r1.R", "r2.R", "z0.L", "z1.L", "z2.L", "z0.R", "z1.R", "z2.R"]
+pub const BECKEN: u64 = 0
+pub const BAUCH: u64 = 1
+pub const BRUST: u64 = 2
+pub const HALS: u64 = 3
+pub const KOPF: u64 = 4
+// ab hier links, +1 = rechts
+pub const SCHULTER: u64 = 5
+pub const OBERARM: u64 = 7
+pub const UNTERARM: u64 = 9
+pub const HAND: u64 = 11
+pub const OSCHENKEL: u64 = 13
+pub const USCHENKEL: u64 = 15
+pub const FUSS: u64 = 17
+const AX: V3 = V3 { x: 1.0, y: 0.0, z: 0.0 }
+const AY: V3 = V3 { x: 0.0, y: 1.0, z: 0.0 }
+const AZ: V3 = V3 { x: 0.0, y: 0.0, z: 1.0 }
+
+@derive(Copy)
+pub struct Pose { q: [Q; 19], p: V3 }
+/// Bezugsraum: Figur selbst (Standard) oder das Boot, in dem sie sitzt
+@derive(Copy)
+pub struct Raum { p: V3 = V3 {}, q: Q = Q {} }
+pub struct Gang { i: [u64; 19] = [9999; 19], f: [u64; 24] = [9999; 24], phase: f64 = 0.0, zug: f64 = 0.0, v: f64 = 0.0, w: f64 = 0.0, t: f64 = 0.0, ruhe_q: Vec<Q>, ruhe_t: Vec<V3>, ra: Raum = Raum {}, da: bool = false }
+
+/// Stuetzwerte t, wert, t, wert ... weich verbinden
+fn kurve(p: [f64], t: f64) -> f64 {
+    let n = p.len() / 2
+    for i in 1..n { if t <= p[i * 2] { let u = (t - p[i * 2 - 2]) / (p[i * 2] - p[i * 2 - 2])
+        return mix(p[i * 2 - 1], p[i * 2 + 1], u * u * (3.0 - 2.0 * u)) } }
+    p[n * 2 - 1]
+}
+pub fn gang_neu(m: Modell) -> Gang {
+    let g = Gang { ruhe_q: [], ruhe_t: [] }
+    for k in 0u64..19 { g.i[k] = m.finde(KNO[k]) }
+    for k in 0u64..24 { g.f[k] = m.finde(FIN[k]) }
+    for k in m.knoten { g.ruhe_q.push(k.q)
+        g.ruhe_t.push(k.t) }
+    g.da = g.i[0] != 9999
+    g
+}
+/// Grundhaltung herstellen; danach kommen Bewegungsspur und berechnete Bewegung darauf
+pub fn Gang.ruhe(g: Gang, mut m: Modell) { for i in 0..g.ruhe_q.len() { m.knoten[i].q = g.ruhe_q[i]
+    m.knoten[i].t = g.ruhe_t[i] } }
+
+/// Lage eines Knotens im Bezugsraum
+fn Gang.lage_k(g: Gang, m: Modell, k: u64) -> (V3, Q) {
+    let p = m.knoten[k].t
+    let q = m.knoten[k].q
+    let e = m.knoten[k].eltern
+    while e != 9999 { let eq = m.knoten[e].q
+        let es = m.knoten[e].s
+        p = m.knoten[e].t.plus(eq.dreh(v3(p.x * es.x, p.y * es.y, p.z * es.z)))
+        q = eq.mal(q)
+        e = m.knoten[e].eltern }
+    (g.ra.p.plus(g.ra.q.dreh(p)), g.ra.q.mal(q))
+}
+pub fn Gang.lage(g: Gang, m: Modell, n: u64) -> (V3, Q) { g.lage_k(m, g.i[n]) }
+pub fn Gang.ort(g: Gang, m: Modell, n: u64) -> V3 { let (p, _) = g.lage_k(m, g.i[n])
+    p }
+pub fn Gang.fing(g: Gang, m: Modell, n: u64) -> V3 { let (p, _) = g.lage_k(m, g.f[n])
+    p }
+fn Gang.elternq(g: Gang, m: Modell, k: u64) -> Q { let e = m.knoten[k].eltern
+    if e == 9999 { g.ra.q } else { let (_, q) = g.lage_k(m, e)
+        q } }
+fn Gang.dreh_k(g: Gang, mut m: Modell, k: u64, q: Q) { let P = g.elternq(m, k)
+    m.knoten[k].q = P.konj().mal(q).mal(P).mal(m.knoten[k].q).norm() }
+pub fn Gang.dreh(g: Gang, mut m: Modell, n: u64, q: Q) { g.dreh_k(mut m, g.i[n], q) }
+pub fn Gang.um(g: Gang, mut m: Modell, n: u64, achse: V3, w: f64) { if abs(w) > 1e-4 { g.dreh_k(mut m, g.i[n], qachse(achse, w)) } }
+pub fn Gang.setze_q(g: Gang, mut m: Modell, n: u64, q: Q) { let k = g.i[n]
+    m.knoten[k].q = g.elternq(m, k).konj().mal(q).norm() }
+/// Zwei-Knochen-Kette zum Ziel; pol = Richtung von Knie oder Ellbogen; n = oberster Knochen, die Kette geht in Zweierschritten weiter
+pub fn Gang.kette(g: Gang, mut m: Modell, n: u64, ziel: V3, pol: V3) {
+    let S = g.ort(m, n)
+    let E = g.ort(m, n + 2)
+    let W = g.ort(m, n + 4)
+    let l1 = E.abstand(S)
+    let l2 = W.abstand(E)
+    let r0 = ziel.minus(S)
+    let d = min((l1 + l2) * 0.997, max(abs(l1 - l2) + 0.02, r0.laenge()))
+    let r = r0.norm()
+    let T = S.plusmal(r, d)
+    let h = (l1 * l1 + d * d - l2 * l2) / (2.0 * l1 * d)
+    let p = pol.plusmal(r, -pol.dot(r)).norm()
+    let N = S.plusmal(r, l1 * h).plusmal(p, l1 * sqrt(max(0.0, 1.0 - h * h)))
+    g.dreh(mut m, n, qvon(E.minus(S).norm(), N.minus(S).norm()))
+    let E2 = g.ort(m, n + 2)
+    let W2 = g.ort(m, n + 4)
+    g.dreh(mut m, n + 2, qvon(W2.minus(E2).norm(), T.minus(E2).norm()))
+}
+fn Gang.hueft(g: Gang, mut m: Modell, dx: f64, dy: f64, dz: f64) { let k = g.i[BECKEN]
+    m.knoten[k].t = m.knoten[k].t.plus(g.elternq(m, k).konj().dreh(v3(dx, dy, dz))) }
+fn Gang.merke(g: Gang, m: Modell) -> Pose { let o = Pose { q: [Q {}; 19], p: m.knoten[g.i[0]].t }
+    for k in 0u64..19 { o.q[k] = m.knoten[g.i[k]].q }
+    o }
+fn Gang.stelle(g: Gang, mut m: Modell, o: Pose) { for k in 0u64..19 { m.knoten[g.i[k]].q = o.q[k] }
+    m.knoten[g.i[0]].t = o.p }
+fn Gang.mische(g: Gang, mut m: Modell, a: Pose, w: f64) { for k in 0u64..19 { m.knoten[g.i[k]].q = a.q[k].zu(m.knoten[g.i[k]].q, w) }
+    m.knoten[g.i[0]].t = a.p.zu(m.knoten[g.i[0]].t, w) }
+/// Finger locker (.4) bis Faust (1)
+fn Gang.greif(g: Gang, mut m: Modell, w: f64) {
+    let we: [f64; 3] = [0.55, 0.8, 0.6]
+    for s in 0u64..2 {
+        let a = g.ort(m, HAND + s)
+        let r = a.minus(g.ort(m, UNTERARM + s)).norm()
+        for f in 0u64..4 { for i in 0u64..3 {
+            let k = g.f[f * 6 + s * 3 + i]
+            if k == 9999 { continue }
+            let ax = g.fing(m, 18 + s * 3).minus(g.fing(m, s * 3)).norm()
+            if s == 0 { ax = ax.mal(-1.0) }
+            let D = qachse(ax, w * we[i])
+            if i == 0 { let d = g.fing(m, f * 6 + s * 3 + 1).minus(g.fing(m, f * 6 + s * 3)).norm()
+                let q = atan2(d.dot(ax), max(1e-4, d.dot(r)))
+                D = D.mal(qachse(ax.kreuz(r).norm(), q * 0.75)) }
+            g.dreh_k(mut m, k, D)
+        } }
+    }
+}
+/// v = Tempo, dreh = Drehwunsch; land/wasser
+pub fn Gang.update(mut g: Gang, mut m: Modell, dt: f64, v: f64, dreh: f64, wasser: bool) {
+    if !g.da { return }
+    g.t += dt
+    g.v += (v - g.v) * min(1.0, dt * 8.0)
+    g.w += (dreh - g.w) * min(1.0, dt * 5.0)
+    let a = abs(g.v)
+    let grund = g.merke(m)
+    if wasser { let k = sm(0.30, 0.85, a)
+        if k < 1.0 { g.treten(mut m) }
+        if k > 0.0 { let o = g.merke(m)
+            if k < 1.0 { g.stelle(mut m, grund) }
+            g.kraulen(mut m, dt)
+            if k < 1.0 { g.mische(mut m, o, k) } }
+        g.greif(mut m, 0.10)
+    } else { let k = sm(0.08, 0.7, a + abs(g.w) * 0.25)
+        if k > 0.0 { g.gang(mut m, dt)
+            if k < 1.0 { g.mische(mut m, grund, k) } }
+        g.greif(mut m, 0.62 + 0.3 * sm(2.0, 3.5, a)) }
+}
+fn Gang.gang(mut g: Gang, mut m: Modell, dt: f64) {
+    let v = g.v
+    let a = abs(v)
+    let r = sm(2.1, 3.5, a)
+    let C = mix(1.02 + 0.30 * a, 2.45 + 0.12 * (a - 4.0), r)
+    let S = min(0.92, C * mix(0.62, 0.37, r))
+    let duty = S / C
+    g.phase = rest(g.phase + (v / C + (if a < 0.3 { g.w * 0.45 } else { 0.0 })) * dt, 1.0)
+    let p = g.phase
+    let (fl, ql) = g.lage(m, FUSS)
+    let (fr, qr) = g.lage(m, FUSS + 1)
+    let H = g.ort(m, OSCHENKEL)
+    // Becken: tief im Doppelstand, hoch ueber dem Standbein
+    let c2 = cos(4.0 * PI * (p - duty * 0.5))
+    let sw = sin(ZPI * (p - duty * 0.5 + 0.25))
+    let kurz = min(1.0, a / 1.2)
+    g.hueft(mut m, -0.022 * (1.0 - r * 0.5) * sw * kurz, mix(-0.030 - 0.017 * kurz + 0.020 * c2 * kurz, -0.075 - 0.045 * c2, r), 0.02 * r)
+    let gier = sin(ZPI * (p - duty * 0.5)) * mix(0.10, 0.17, r) * kurz
+    g.um(mut m, BECKEN, AY, gier)
+    g.um(mut m, BECKEN, AZ, sw * mix(0.045, 0.03, r) * kurz)
+    g.um(mut m, BECKEN, AX, mix(0.02, 0.13, r))
+    g.um(mut m, BAUCH, AX, mix(0.02, 0.06, r))
+    g.um(mut m, BAUCH, AY, -gier * 0.9)
+    g.um(mut m, BRUST, AY, -gier * mix(0.9, 1.3, r))
+    g.um(mut m, BRUST, AZ, -sw * 0.03)
+    g.um(mut m, BAUCH, AZ, -g.w * 0.05 * min(1.5, a))
+    g.um(mut m, HALS, AY, gier * mix(0.4, 0.8, r))
+    g.um(mut m, HALS, AX, -mix(0.03, 0.13, r))
+    g.um(mut m, KOPF, AX, -mix(0.0, 0.06, r))
+    for s in 0u64..2 {
+        let k: f64 = if s == 0 { 1.0 } else { -1.0 }
+        let f0 = if s == 0 { fl } else { fr }
+        let q0 = if s == 0 { ql } else { qr }
+        let t = rest(p + (if s == 0 { 0.0 } else { 0.5 }), 1.0)
+        let z: f64 = 0.0
+        let y: f64 = 0.0
+        let w: f64 = 0.0
+        if t < duty { let u = t / duty
+            z = S * (0.5 - u) + 0.03 + 0.055 * sm(0.55, 1.0, u)
+            w = kurve([0.0, mix(-0.34, -0.08, r), 0.16, 0.0, mix(0.55, 0.45, r), 0.05, 1.0, mix(0.72, 0.85, r)], u)
+            y = kurve([0.0, 0.012, 0.16, 0.0, 0.55, 0.006, 1.0, mix(0.115, 0.135, r)], u) }
+        else { let u = (t - duty) / (1.0 - duty)
+            z = kurve([0.0, -S * 0.5 + 0.085, mix(0.42, 0.36, r), mix(-0.02, -0.20, r), 0.86, S * 0.5 + mix(0.05, 0.10, r), 1.0, S * 0.5 + 0.03], u)
+            y = kurve([0.0, mix(0.115, 0.135, r), mix(0.30, 0.34, r), mix(0.155, 0.42, r), mix(0.68, 0.70, r), mix(0.065, 0.20, r), 1.0, 0.012], u)
+            w = kurve([0.0, mix(0.72, 0.85, r), mix(0.25, 0.3, r), mix(0.62, 1.15, r), 0.66, mix(-0.05, 0.15, r), 1.0, mix(-0.34, -0.08, r)], u) }
+        z *= mix(0.35, 1.0, kurz)
+        y *= mix(0.55, 1.0, kurz)
+        w *= mix(0.4, 1.0, kurz)
+        g.kette(mut m, OSCHENKEL + s, v3(f0.x * mix(0.72, 0.45, r), f0.y + y, H.z + z - 0.02), v3(k * 0.10, 0.1, 1.0))
+        g.setze_q(mut m, FUSS + s, qy(k * mix(0.10, 0.02, r)).mal(qx(w)).mal(q0))
+        let sch = -cos(ZPI * (t - 0.02))
+        g.um(mut m, SCHULTER + s, AY, -k * sch * 0.05 * (1.0 + r))
+        g.um(mut m, OBERARM + s, AX, -(sch * mix(0.34, 0.62, r) * kurz - mix(0.02, 0.10, r)))
+        g.um(mut m, OBERARM + s, AZ, k * mix(-0.02, 0.10, r))
+        let beuge = mix(0.14 + 0.26 * max(0.0, sch), 1.42 + 0.30 * sch, r) * mix(0.6, 1.0, kurz)
+        let W = g.ort(m, HAND + s).minus(g.ort(m, UNTERARM + s)).norm()
+        g.dreh(mut m, UNTERARM + s, qachse(W.kreuz(v3(-k * 0.25 * r, 0.15, 1.0)).norm(), beuge))
+        g.um(mut m, HAND + s, AX, -0.06 * sch)
+    }
+}
+/// Kraulen; Koerperrahmen im Wasser: laengs = Blickrichtung
+fn Gang.kraulen(mut g: Gang, mut m: Modell, dt: f64) {
+    let a = max(0.6, abs(g.v))
+    g.zug = rest(g.zug + dt * mix(0.42, 0.62, sm(0.6, 1.6, a)), 1000.0)
+    let p = rest(g.zug, 1.0)
+    let R = -0.62 * sin(ZPI * p)
+    let H = g.ort(m, BECKEN)
+    let qk = qx(1.44).mal(qy(R))
+    g.hueft(mut m, 0.0, -0.055 + 0.018 * sin(ZPI * 2.0 * p) - (H.y - 0.955), 0.0)
+    g.dreh(mut m, BECKEN, qk)
+    g.um(mut m, BAUCH, AX, -0.06)
+    let ax = qk.dreh(AX)
+    let ay = qk.dreh(AY)
+    let az = qk.dreh(AZ)
+    g.um(mut m, BRUST, ay, R * 0.22)
+    g.um(mut m, BRUST, ax, -0.10)
+    let atem = sm(0.52, 0.66, p) * (1.0 - sm(0.86, 0.98, p)) * rest(floor(g.zug), 2.0)
+    g.um(mut m, HALS, ax, -0.34)
+    g.um(mut m, HALS, ay, -R * 0.8 + atem * 0.55)
+    g.um(mut m, KOPF, ax, -0.30 + 0.12 * atem)
+    g.um(mut m, KOPF, ay, -R * 0.3 + atem * 0.62)
+    for s in 0u64..2 {
+        let k: f64 = if s == 0 { 1.0 } else { -1.0 }
+        let t = rest(p + (if s == 0 { 0.25 } else { 0.75 }), 1.0)
+        let S = g.ort(m, OBERARM + s)
+        let E = g.ort(m, UNTERARM + s)
+        let l = E.abstand(S) + g.ort(m, HAND + s).abstand(E)
+        // Winkel ueber Kopf 0 -> Zug nach unten PI/2 -> Huefte PI -> Rueckholen ueber Wasser
+        let w = kurve([0.0, -0.10, 0.20, 0.16, 0.40, 1.45, 0.56, 2.85, 0.62, 3.10, 0.80, 4.55, 1.0, ZPI - 0.10], t)
+        let weit = kurve([0.0, 0.97, 0.20, 0.985, 0.40, 0.74, 0.56, 0.88, 0.62, 0.90, 0.72, 0.66, 0.86, 0.70, 1.0, 0.97], t)
+        let seit = kurve([0.0, 0.02, 0.2, 0.06, 0.38, -0.05, 0.56, 0.08, 0.74, 0.26, 0.88, 0.16, 1.0, 0.02], t)
+        let hoch = if t > 0.60 { sm(0.60, 0.70, t) } else { 1.0 - sm(0.06, 0.22, t) }
+        let ziel = S.plusmal(ay, cos(w) * l * weit).plusmal(az, sin(w) * l * weit * (if t > 0.6 { 0.62 } else { 1.0 })).plusmal(ax, k * seit)
+        let pol = ax.mal(k * mix(0.9, 0.8, hoch)).plusmal(az, mix(-0.35, -1.1, hoch)).plusmal(ay, 0.25)
+        g.kette(mut m, OBERARM + s, ziel, pol)
+        g.um(mut m, HAND + s, ax, if t > 0.6 { -0.35 } else { 0.25 * sin(w) })
+        let f = ZPI * (p * 3.0 + (if s == 0 { 0.0 } else { 0.5 }))
+        g.um(mut m, OSCHENKEL + s, ax, -0.20 * sin(f) * 0.95 + 0.02)
+        g.um(mut m, USCHENKEL + s, ax, 0.24 + 0.24 * sin(f - 1.25))
+        g.um(mut m, FUSS + s, ax, 0.80 + 0.16 * sin(f - 2.0))
+    }
+}
+fn Gang.treten(mut g: Gang, mut m: Modell) {
+    let t = g.t * ZPI * 0.62
+    g.hueft(mut m, 0.0, -0.30 + 0.022 * sin(t), 0.0)
+    let H = g.ort(m, BECKEN)
+    g.um(mut m, BECKEN, AX, 0.12)
+    g.um(mut m, BECKEN, AY, 0.05 * sin(t * 0.5))
+    g.um(mut m, BRUST, AX, 0.06)
+    g.um(mut m, HALS, AX, -0.16)
+    g.um(mut m, KOPF, AX, -0.10 + 0.03 * sin(t))
+    g.um(mut m, KOPF, AY, 0.22 * sin(g.t * 0.45) + g.w * 0.3)
+    for s in 0u64..2 {
+        let k: f64 = if s == 0 { 1.0 } else { -1.0 }
+        let u = t + (if s == 0 { 0.0 } else { PI })
+        let (_, q) = g.lage(m, HAND + s)
+        let S = g.ort(m, OBERARM + s)
+        g.kette(mut m, OBERARM + s, v3(S.x + k * (0.24 + 0.17 * sin(t * 1.15)), S.y - 0.30 + 0.045 * cos(t * 2.3), S.z + 0.33 - 0.09 * sin(t * 1.15)), v3(k * 0.8, -0.7, -0.5))
+        g.setze_q(mut m, HAND + s, qx(-1.15).mal(qy(k * 0.25 * cos(t * 1.15))).mal(q))
+        let (_, fq) = g.lage(m, FUSS + s)
+        g.kette(mut m, OSCHENKEL + s, v3(H.x + k * (0.19 + 0.09 * sin(u)), H.y - 0.60 + 0.10 * sin(u + 0.6), H.z + 0.10 + 0.17 * cos(u)), v3(k * 0.45, 0.15, 1.0))
+        g.setze_q(mut m, FUSS + s, qx(0.45 + 0.35 * sin(u + 0.8)).mal(fq))
+    }
+}
+/// Wurf mit rechts (t 0..1): ausholen, durchziehen, Loslassen bei .45; ziel = Richtung im Figurenraum
+pub fn Gang.wurf(g: Gang, mut m: Modell, t: f64, ziel: V3) {
+    if !g.da { return }
+    let w = sm(0.0, 0.12, t) * (1.0 - sm(0.78, 1.0, t))
+    let aus = sm(0.0, 0.28, t) * (1.0 - sm(0.32, 0.47, t))
+    let durch = sm(0.32, 0.50, t) * (1.0 - sm(0.72, 1.0, t))
+    let gk = klemm(atan2(ziel.x, ziel.z), -1.3, 1.3)
+    g.um(mut m, BAUCH, AY, gk * 0.45 * w - aus * 0.30 + durch * 0.25)
+    g.um(mut m, BRUST, AY, gk * 0.35 * w - aus * 0.42 + durch * 0.35)
+    g.um(mut m, BAUCH, AX, -aus * 0.10 + durch * 0.16)
+    g.um(mut m, KOPF, AY, gk * 0.30 * w + aus * 0.45 - durch * 0.3)
+    let S = g.ort(m, OBERARM + 1)
+    let r = qy(gk * w)
+    let h0 = g.ort(m, HAND + 1)
+    let h1 = S.plus(r.dreh(v3(-0.20, 0.34, -0.30)))
+    let h2 = S.plus(r.dreh(v3(0.04, 0.26, 0.52)))
+    let h3 = S.plus(r.dreh(v3(0.18, -0.12, 0.46)))
+    let z = h0.zu(h1, sm(0.0, 0.26, t)).zu(h2, sm(0.32, 0.46, t)).zu(h3, sm(0.47, 0.62, t)).zu(h0, sm(0.72, 1.0, t))
+    g.kette(mut m, OBERARM + 1, z, r.dreh(v3(-1.0, mix(0.1, -0.3, durch), -0.6)))
+}
+/// Sprung: Arme hoch, Beine angezogen
+pub fn Gang.sprung(g: Gang, mut m: Modell, t: f64) {
+    if !g.da { return }
+    let h = sin(min(1.0, t) * PI)
+    let H = g.ort(m, BECKEN)
+    g.um(mut m, BECKEN, AX, 0.35 * cos(t * PI))
+    g.um(mut m, BAUCH, AX, 0.10)
+    for s in 0u64..2 {
+        let k: f64 = if s == 0 { 1.0 } else { -1.0 }
+        g.kette(mut m, OBERARM + s, g.ort(m, OBERARM + s).plus(v3(k * (0.30 + 0.12 * h), mix(-0.25, 0.30, h), mix(0.25, 0.22, t))), v3(k, -0.4, -0.4))
+        let (_, f) = g.lage(m, FUSS + s)
+        g.kette(mut m, OSCHENKEL + s, v3(H.x + k * 0.12, H.y - mix(0.80, 0.50, h), H.z + (if s == 0 { 0.34 } else { -0.22 }) * h + 0.10 * t), v3(k * 0.15, 0.2, 1.0))
+        g.setze_q(mut m, FUSS + s, qx(0.35 * h).mal(f))
+    }
+}
+/// Fahrer packen und ueber Bord werfen (t 0..1); seite: +1 nach links
+pub fn Gang.rauswurf(g: Gang, mut m: Modell, t: f64, seite: f64) {
+    if !g.da { return }
+    let greif = sm(0.0, 0.22, t)
+    let heb = sm(0.22, 0.48, t)
+    let wirf = sm(0.50, 0.68, t)
+    let ge = 1.0 - sm(0.82, 1.0, t)
+    g.hueft(mut m, seite * 0.06 * wirf * ge, -0.14 * greif * ge + 0.06 * heb * ge, 0.04 * ge)
+    g.um(mut m, BECKEN, AY, seite * (-0.25 * heb + 0.85 * wirf) * ge)
+    g.um(mut m, BAUCH, AX, (0.42 * greif * (1.0 - heb) - 0.12 * heb + 0.18 * wirf) * ge)
+    g.um(mut m, BRUST, AY, seite * (-0.30 * heb + 0.65 * wirf) * ge)
+    g.um(mut m, HALS, AX, -0.18 * greif * ge)
+    for s in 0u64..2 {
+        let k: f64 = if s == 0 { 1.0 } else { -1.0 }
+        let S = g.ort(m, OBERARM + s)
+        let h0 = g.ort(m, HAND + s)
+        let ri = qy(seite * (1.45 * wirf - 0.2 * heb))
+        let z = ri.dreh(v3(k * 0.17, mix(-0.38, 0.10, heb) + 0.10 * wirf, mix(0.46, 0.40, heb) + 0.12 * wirf)).plus(S.zu(v3(0.0, S.y, S.z), 0.5))
+        g.kette(mut m, OBERARM + s, h0.zu(z, greif * ge), v3(k, -0.7, -0.2))
+    }
+    for s in 0u64..2 {
+        let k: f64 = if s == 0 { 1.0 } else { -1.0 }
+        let (_, q) = g.lage(m, FUSS + s)
+        g.kette(mut m, OSCHENKEL + s, v3(k * 0.17, 0.085, (if s == 0 { 0.17 } else { -0.13 }) * ge), v3(k * 0.2, 0.0, 1.0))
+        g.setze_q(mut m, FUSS + s, qy(k * 0.2).mal(q))
+    }
+}

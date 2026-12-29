@@ -1,0 +1,614 @@
+// Einmalige Klaenge. Jeder Klang belegt einen Platz mit bis zu 64 Teilen: Toene, gefilterte Rauschstoesse, Stimmen.
+namespace klang
+
+const PLAETZE: u64 = 20
+const TEILE: u64 = 64
+/// so viele Klaenge duerfen gleichzeitig laufen, danach blendet der aelteste in 5 ms aus
+const STIMMEN: u64 = 16
+const ARTEN: u64 = 46
+
+const KRACH: u32 = 0
+const PLATSCH: u32 = 1
+const EXPLOSION: u32 = 2
+const GLAS: u32 = 3
+const WUSCH: u32 = 4
+const ZUEND: u32 = 5
+const GELD: u32 = 6
+const KISTE: u32 = 7
+const STERN: u32 = 8
+const AUFTRAG: u32 = 9
+const VERLOREN: u32 = 10
+const WERKSTATT: u32 = 11
+const SCHUSS: u32 = 12
+const BRUELL: u32 = 13
+const GURGEL: u32 = 14
+const SCHREI: u32 = 15
+const MOTZ: u32 = 16
+const SCHLUCK: u32 = 17
+const SCHREI0: u32 = 18
+const MOTZ0: u32 = 22
+const HUPE: u32 = 26
+
+/// Endlautstaerke geteilt durch die Spitze des unbearbeiteten Klangs. klang.js misst die Spitze am fertigen Puffer,
+/// hier stehen die Mittelwerte aus vielen Durchlaeufen (klang/test.html, Knopf "Pegel messen").
+const NORM: [f32; 46] = [
+    0.37408, 0.58877, 0.97, 0.3495, 0.94615, 1.8671, 0.65941, 0.87297, 0.76015, 0.77805, 1.0209, 1.3735, 0.90211, 2.221, 0.69159, 1.0, 1.0, 1.0, 2.1712, 2.3736, 2.469, 1.4711, 2.4878
+    2.3791, 2.4782, 1.9207, 1.5404, 0.92837, 0.44107, 0.77835, 0.77676, 0.88418, 0.8305, 0.59556, 0.80112, 1.4015, 0.88749, 1.0339, 3.228, 1.0579, 2.2636, 3.1879, 0.87956, 0.90211, 1.0579, 0.92837
+]
+
+const VOKALE: [[f32; 3]; 6] = [[760.0, 1250.0, 2600.0], [480.0, 1900.0, 2600.0], [300.0, 2250.0, 3000.0], [470.0, 850.0, 2500.0], [330.0, 720.0, 2400.0], [680.0, 1700.0, 2500.0]]
+const V_A: u64 = 0
+const V_O: u64 = 3
+const V_U: u64 = 4
+const V_AE: u64 = 5
+
+/// Verlauf: a + b*t + c*exp(-d*t) + e*sin(w*t)*exp(-dw*t) + h*sin(w2*t) + bogen*sin(PI*min(1, t/bt))
+@derive(Copy)
+pub struct Lauf { a: f32 = 0.0, b: f32 = 0.0, c: f32 = 0.0, d: f32 = 0.0, e: f32 = 0.0, w: f32 = 0.0, dw: f32 = 0.0, h: f32 = 0.0, w2: f32 = 0.0, bogen: f32 = 0.0, bt: f32 = 1.0 }
+
+fn wert(f: Lauf, t: f32) -> f32 {
+    let x = f.a + f.b * t
+    if f.c != 0.0 { x += f.c * std.f32.exp(- f.d * t) }
+    if f.e != 0.0 { x += f.e * std.f32.sin(f.w * t) * std.f32.exp(- f.dw * t) }
+    if f.h != 0.0 { x += f.h * std.f32.sin(f.w2 * t) }
+    if f.bogen != 0.0 { x += f.bogen * std.f32.sin(PI * std.f32.min(1.0, t / f.bt)) }
+    x
+}
+fn ruhig(f: Lauf) -> bool { f.b == 0.0 && f.c == 0.0 && f.e == 0.0 && f.h == 0.0 && f.bogen == 0.0 }
+
+const LEER: u32 = 0
+const TON: u32 = 1
+const RAUSCH: u32 = 2
+const STIMME: u32 = 3
+const SCHLUCKER: u32 = 4
+
+const H_EXP: u32 = 0
+const H_BOGEN: u32 = 1
+const H_KNISTER: u32 = 2
+
+@derive(Copy)
+pub struct Teil {
+    was: u32 = 0
+    form: u32 = 0
+    /// Takte bis zum Beginn, dann vergangene und gesamte Takte
+    warte: u32 = 0
+    i: u32 = 0
+    n: u32 = 0
+    ph: u32 = 0
+    fest: bool = false
+    lauf: Lauf = Lauf {}
+    /// Frequenz und Lautstaerke am Taktanfang
+    f0: f32 = 0.0
+    h0: f32 = 0.0
+    g: f32 = 0.0
+    an: f32 = 0.0
+    ab: f32 = 0.0
+    dauer: f32 = 0.0
+    // zweiter Abfall fuer Rauschen
+    g2: f32 = 0.0
+    ab2: f32 = 0.0
+    huelle: u32 = 0
+    q: f32 = 1.0
+    tp: bool = false
+    falt: f32 = -1.0
+    filter: [Biquad; 3] = [Biquad {}, Biquad {}, Biquad {}]
+}
+
+@derive(Copy)
+pub struct Platz {
+    an: bool = false
+    art: u32 = 0
+    alter: u64 = 0
+    /// vergangene und gesamte Takte
+    i: u32 = 0
+    n: u32 = 0
+    teile: u64 = 0
+    /// Sekunden je Abtastwert, samt Abspieltempo
+    dt: f32 = 0.0
+    gl: f32 = 0.0
+    gr: f32 = 0.0
+    norm: f32 = 1.0
+    /// Ausblenden beim Verdraengen: 1 -> 0
+    blende: f32 = 1.0
+    geht: bool = false
+    tp: f32 = 0.0
+    tpq: f32 = 1.0
+    filter: Biquad = Biquad {}
+    tanh: f32 = 0.0
+    folge: [u32; 12] = [0; 12]
+    hoehe: [f32; 12] = [0.0; 12]
+}
+
+pub struct Effekte { plaetze: Vec<Platz>, teile: Vec<Teil>, zuletzt: Vec<f64>, zaehler: u64, zeit: f64 }
+
+fn effekte_neu() -> Effekte {
+    Effekte { plaetze: Vec.filled(PLAETZE, Platz {}), teile: Vec.filled(PLAETZE * TEILE, Teil {}), zuletzt: Vec.filled(ARTEN, -9.0), zaehler: 0, zeit: 0.0 }
+}
+
+fn takte(t: f32, dt: f32) -> u32 { std.f32.round(t / (dt * TAKTF)).to_u32() }
+
+fn teil_dazu(mut e: Effekte, s: u64, t: Teil) {
+    let k = e.plaetze[s].teile
+    if k >= TEILE { return }
+    e.teile[s * TEILE + k] = t
+    e.plaetze[s].teile = k + 1
+}
+
+fn ton(mut e: Effekte, s: u64, lauf: Lauf, t0: f32, dauer: f32, g: f32, form: u32, an: f32, ab: f32) {
+    let dt = e.plaetze[s].dt
+    teil_dazu(mut e, s, Teil {
+        was: TON, form, warte: takte(t0, dt), n: takte(dauer, dt), ph: if form == DREIECK { 0xC000_0000 } else { 0 }
+        fest: ruhig(lauf), lauf, f0: wert(lauf, 0.0) * dt, g, an, ab, dauer
+    })
+}
+
+/// Rauschen durch einen Bandpass; Huelle min(1, an*t) * (g*exp(-ab*t) + g2*exp(-ab2*t)), an = 0: sofort da
+fn rausch(mut e: Effekte, s: u64, lauf: Lauf, q: f32, t0: f32, dauer: f32, g: f32, ab: f32) {
+    let dt = e.plaetze[s].dt
+    teil_dazu(mut e, s, Teil { was: RAUSCH, warte: takte(t0, dt), n: takte(dauer, dt), fest: ruhig(lauf), lauf, g, ab, q, dauer, h0: g })
+}
+
+fn rausch_an(mut e: Effekte, s: u64, lauf: Lauf, q: f32, tp: bool, dauer: f32, an: f32, g: f32, ab: f32, g2: f32, ab2: f32, huelle: u32) {
+    let dt = e.plaetze[s].dt
+    teil_dazu(mut e, s, Teil {
+        was: RAUSCH, n: takte(dauer, dt), fest: ruhig(lauf), lauf, g, ab, g2, ab2, an, q, tp, huelle, dauer
+        h0: if an > 0.0 || huelle == H_BOGEN { 0.0 } else { g + g2 }
+    })
+}
+
+fn stimme(mut e: Effekte, s: u64, form: u32, t0: f32, dauer: f32, hauch: f32) {
+    let dt = e.plaetze[s].dt
+    teil_dazu(mut e, s, Teil { was: STIMME, form, warte: takte(t0, dt), n: takte(dauer, dt), g: hauch, dauer })
+}
+
+fn hz(f: f32) -> Lauf { Lauf { a: f } }
+
+fn akkord(mut e: Effekte, s: u64, toene: [f32], dauer: f32, form: u32, tp: f32) -> f32 {
+    for f in toene { ton(mut e, s, hz(f), 0.0, dauer, 0.4, form, 0.015, 0.5) }
+    e.plaetze[s].tp = tp
+    e.plaetze[s].tpq = 0.8
+    dauer + 0.05
+}
+
+fn melodie(mut e: Effekte, s: u64, noten: [(f32, f32)], takt: f32, form: u32, tp: f32, zwei: f32) -> f32 {
+    let t: f32 = 0.0
+    for (f, l) in noten {
+        if f > 0.0 {
+            ton(mut e, s, hz(f), t, l * takt * 0.92, 0.5, form, 0.008, 0.5)
+            if zwei > 0.0 { ton(mut e, s, hz(f * zwei), t, l * takt * 0.92, 0.35, form, 0.008, 0.5) }
+        }
+        t += l * takt
+    }
+    e.plaetze[s].tp = tp
+    e.plaetze[s].tpq = 0.8
+    t + 0.2
+}
+
+const N_ELEX: [(f32, f32); 3] = [(880.0, 1.0), (0.0, 0.3), (1175.0, 1.6)]
+const N_AUTO: [(f32, f32); 10] = [(392.0, 1.0), (392.0, 1.0), (392.0, 1.0), (523.0, 3.0), (659.0, 2.0), (392.0, 1.0), (392.0, 1.0), (392.0, 1.0), (523.0, 3.0), (659.0, 3.0)]
+const N_TRAKTOR: [(f32, f32); 3] = [(175.0, 2.0), (0.0, 0.6), (175.0, 4.0)]
+const N_DISCO: [(f32, f32); 7] = [(466.0, 0.5), (0.0, 0.3), (466.0, 0.5), (0.0, 0.3), (466.0, 0.5), (0.0, 0.3), (466.0, 3.0)]
+const N_POLIZEI: [(f32, f32); 4] = [(435.0, 5.0), (580.0, 5.0), (435.0, 5.0), (580.0, 5.0)]
+const N_SEMMEL: [(f32, f32); 3] = [(784.0, 1.0), (659.0, 1.0), (523.0, 2.0)]
+
+/// Baut die Teile des Klangs auf Platz s und gibt seine Laenge in Sekunden zurueck
+fn baue(mut e: Effekte, s: u64, art: u32, mut z: u32) -> f32 {
+    if art == KRACH {
+        rausch(mut e, s, hz(900.0), 0.5, 0.0, 1.3, 2.4, 16.0)
+        rausch_an(mut e, s, hz(3200.0), 0.7, false, 1.3, 0.0, 1.0, 24.0, 0.0, 4.0, H_KNISTER)
+        for i in 0..16 { ton(mut e, s, hz(170.0 * (1.0 + i.to_f32() * 0.61 + zufall(mut z) * 0.3)), zufall(mut z) * 0.05, 0.25 + zufall(mut z) * 0.7, 0.16 / (1.0 + i.to_f32() * 0.2), SINUS, 0.001, 5.0) }
+        ton(mut e, s, Lauf { a: 42.0, c: 120.0, d: 9.0 }, 0.0, 0.4, 1.3, SINUS, 0.002, 4.0)
+        for i in 0..9 { rausch(mut e, s, hz(700.0 + zufall(mut z) * 2500.0), 3.0, 0.08 + zufall(mut z) * 0.7, 0.05, 1.6 * std.f32.exp(-0.2 * i.to_f32()), 90.0) }
+        return 1.3
+    }
+    if art == PLATSCH {
+        rausch_an(mut e, s, Lauf { a: 350.0, c: 2600.0, d: 2.6 }, 0.6, false, 1.5, 60.0, 2.0, 4.6, 0.0, 0.0, H_EXP)
+        rausch_an(mut e, s, hz(260.0), 0.8, true, 1.5, 0.0, 2.2, 9.0, 0.0, 0.0, H_EXP)
+        for i in 0..22 {
+            let f = 350.0 + zufall(mut z) * 900.0
+            ton(mut e, s, Lauf { a: f, b: f * 5.0 }, 0.15 + zufall(mut z) * 0.9, 0.05 + zufall(mut z) * 0.05, 0.16, SINUS, 0.004, 3.0)
+        }
+        return 1.5
+    }
+    if art == EXPLOSION {
+        rausch_an(mut e, s, Lauf { a: 75.0, c: 1700.0, d: 4.5 }, 0.6, true, 3.4, 300.0, 3.0, 2.2, 1.05, 0.9, H_EXP)
+        ton(mut e, s, Lauf { a: 30.0, c: 95.0, d: 5.0 }, 0.0, 1.4, 2.2, SINUS, 0.002, 3.2)
+        rausch(mut e, s, hz(2400.0), 0.5, 0.0, 3.4, 2.0, 26.0)
+        for i in 0..40 {
+            let f = 500.0 + zufall(mut z) * 3000.0
+            let g = 0.9 * zufall(mut z)
+            rausch(mut e, s, hz(f), 2.0, 0.3 + std.f32.pow(zufall(mut z), 1.6) * 2.6, 0.04, g, 110.0)
+        }
+        e.plaetze[s].tanh = 1.7
+        return 3.4
+    }
+    if art == GLAS {
+        rausch(mut e, s, hz(6200.0), 0.8, 0.0, 1.1, 2.0, 30.0)
+        for i in 0..46 {
+            let r = zufall(mut z)
+            let t0 = r * r * 0.45
+            ton(mut e, s, hz(2400.0 + zufall(mut z) * 6500.0), t0, 0.06 + zufall(mut z) * 0.3, 0.28 * std.f32.exp(-3.0 * t0), SINUS, 0.0008, 6.0)
+        }
+        ton(mut e, s, Lauf { a: 240.0, b: -300.0 }, 0.0, 0.12, 0.6, SINUS, 0.001, 3.0)
+        return 1.1
+    }
+    if art == WUSCH {
+        rausch_an(mut e, s, Lauf { a: 500.0, bogen: 2600.0, bt: 0.5 }, 1.6, false, 0.55, 0.0, 1.0, 0.0, 0.0, 0.0, H_BOGEN)
+        return 0.55
+    }
+    if art == ZUEND {
+        rausch_an(mut e, s, Lauf { a: 900.0, b: 900.0 }, 0.7, false, 0.9, 9.0, 1.0, 3.4, 0.0, 0.0, H_EXP)
+        return 0.9
+    }
+    if art == GELD {
+        rausch(mut e, s, hz(3500.0), 1.0, 0.0, 0.08, 1.2, 50.0)
+        for (f, t0) in [(2093.0f32, 0.09f32), (2637.0f32, 0.09f32), (3136.0f32, 0.17f32), (4186.0f32, 0.17f32)] { ton(mut e, s, hz(f), t0, 0.75, 0.4, SINUS, 0.001, 5.0) }
+        return 1.0
+    }
+    if art == KISTE {
+        let t: f32 = 0.0
+        for f in [523.0f32, 659.0f32, 784.0f32, 1047.0f32] {
+            ton(mut e, s, hz(f), t, 0.28, 0.5, DREIECK, 0.004, 3.0)
+            t += 0.075
+        }
+        return 0.7
+    }
+    if art == STERN {
+        let t: f32 = 0.0
+        for f in [392.0f32, 370.0f32, 392.0f32, 494.0f32] {
+            ton(mut e, s, hz(f), t, 0.18, 0.4, SAEGE, 0.004, 2.0)
+            ton(mut e, s, hz(f * 1.5), t, 0.18, 0.3, RECHTECK, 0.004, 2.0)
+            t += 0.1
+        }
+        e.plaetze[s].tp = 2600.0
+        e.plaetze[s].tpq = 0.7
+        return 0.9
+    }
+    if art == AUFTRAG {
+        for (f, t) in [(392.0f32, 0.0f32), (523.0f32, 0.14f32), (659.0f32, 0.28f32), (784.0f32, 0.42f32), (659.0f32, 0.6f32), (1047.0f32, 0.74f32)] {
+            ton(mut e, s, hz(f), t, if t > 0.7 { 0.9 } else { 0.22 }, 0.5, SAEGE, 0.01, 2.0)
+            ton(mut e, s, hz(f * 0.5), t, 0.3, 0.4, DREIECK, 0.01, 2.0)
+        }
+        e.plaetze[s].tp = 3200.0
+        e.plaetze[s].tpq = 0.7
+        return 1.7
+    }
+    if art == VERLOREN {
+        for (f, t0) in [(311.0f32, 0.0f32), (294.0f32, 0.45f32), (277.0f32, 0.9f32)] { ton(mut e, s, Lauf { a: f, h: f * 0.008, w2: 28.0 }, t0, 0.42, 0.6, SAEGE, 0.04, 1.0) }
+        ton(mut e, s, Lauf { a: 262.0, b: -9.17, h: 5.764, w2: 34.0 }, 1.35, 1.4, 0.6, SAEGE, 0.04, 1.0)
+        e.plaetze[s].tp = 700.0
+        e.plaetze[s].tpq = 1.4
+        return 2.9
+    }
+    if art == WERKSTATT {
+        for i in 0..11 { rausch(mut e, s, hz(2600.0 + i.to_f32() * 60.0), 4.0, 0.05 + i.to_f32() * 0.055, 0.03, 1.0, 150.0) }
+        ton(mut e, s, hz(1175.0), 0.85, 0.5, 0.35, SINUS, 0.002, 5.0)
+        ton(mut e, s, hz(1568.0), 0.97, 0.5, 0.35, SINUS, 0.002, 5.0)
+        return 1.5
+    }
+    if art == SCHUSS || art == HUPE + 17 {
+        rausch_an(mut e, s, Lauf { a: 90.0, c: 900.0, d: 9.0 }, 0.6, true, 1.2, 0.0, 3.0, 6.0, 0.0, 0.0, H_EXP)
+        ton(mut e, s, Lauf { a: 38.0, c: 110.0, d: 7.0 }, 0.0, 0.7, 1.6, SINUS, 0.001, 4.0)
+        e.plaetze[s].tanh = 1.6
+        return 1.2
+    }
+    if art == BRUELL {
+        stimme(mut e, s, BRUELL, 0.0, 2.6, 0.5)
+        return 2.6
+    }
+    if art == GURGEL {
+        for i in 0..40 {
+            let f = 160.0 + zufall(mut z) * 420.0
+            ton(mut e, s, Lauf { a: f, b: f * 6.0 }, zufall(mut z) * 1.2, 0.07, 0.4, SINUS, 0.006, 2.0)
+        }
+        return 1.4
+    }
+    if art == SCHLUCK {
+        let dt = e.plaetze[s].dt
+        for i in 0..4 { teil_dazu(mut e, s, Teil { was: SCHLUCKER, warte: takte(2.65 + i.to_f32() * 0.33, dt), n: takte(0.16, dt), dauer: 0.16, f0: 230.0 * dt }) }
+        return 3.82
+    }
+    if art >= SCHREI0 && art < MOTZ0 {
+        let l: f32 = [1.1f32, 1.3f32, 0.9f32, 1.2f32][(art - SCHREI0).to_u64()]
+        stimme(mut e, s, art, 0.0, l, 0.1)
+        return l
+    }
+    if art >= MOTZ0 && art < HUPE {
+        let k = art - MOTZ0
+        let l = (5.0 + k.to_f32()) * 0.15 + 0.1
+        for i in 0u32..12 {
+            e.plaetze[s].folge[i.to_u64()] = [0u32, 1u32, 2u32, 3u32, 4u32, 5u32][((i * 7 + k * 3 + (zufall(mut z) * 3.0).to_u32()) % 6).to_u64()]
+            e.plaetze[s].hoehe[i.to_u64()] = 0.85 + zufall(mut z) * 0.45
+        }
+        stimme(mut e, s, art, 0.0, l, 0.1)
+        return l
+    }
+    let h = art - HUPE
+    if h == 0 { return melodie(mut e, s, N_ELEX, 0.1, DREIECK, 5000.0, 0.0) }
+    if h == 2 { return akkord(mut e, s, [233.0f32, 294.0f32, 349.0f32, 466.0f32], 0.7, SAEGE, 3200.0) }
+    if h == 3 { return akkord(mut e, s, [523.0f32, 659.0f32], 0.3, RECHTECK, 3000.0) }
+    if h == 4 { return akkord(mut e, s, [740.0f32, 932.0f32], 0.22, RECHTECK, 3600.0) }
+    if h == 5 { return melodie(mut e, s, N_AUTO, 0.105, SAEGE, 2600.0, 1.26) }
+    if h == 6 { return melodie(mut e, s, N_TRAKTOR, 0.14, SAEGE, 1100.0, 1.5) }
+    if h == 7 { return akkord(mut e, s, [147.0f32, 185.0f32, 220.0f32], 1.5, SAEGE, 1300.0) }
+    if h == 8 { return melodie(mut e, s, N_DISCO, 0.11, SAEGE, 3800.0, 1.5) }
+    if h == 9 { return melodie(mut e, s, N_POLIZEI, 0.12, SAEGE, 2300.0, 0.0) }
+    if h == 10 {
+        ton(mut e, s, Lauf { a: 190.0, e: 90.0, w: 60.0, dw: 5.0 }, 0.0, 0.75, 0.8, DREIECK, 0.002, 3.0)
+        return 0.8
+    }
+    if h == 11 {
+        ton(mut e, s, Lauf { a: 620.0, e: 260.0, w: 5.5, h: 20.0, w2: 40.0 }, 0.0, 1.45, 0.6, SINUS, 0.08, 0.6)
+        return 1.5
+    }
+    if h == 12 {
+        stimme(mut e, s, art, 0.0, 0.24, 0.22)
+        stimme(mut e, s, art, 0.3, 0.24, 0.22)
+        return 0.75
+    }
+    if h == 13 || h == 18 {
+        for t0 in [0.0f32, 0.24f32] { ton(mut e, s, Lauf { a: 1150.0, bogen: 900.0, bt: 0.18 }, t0, 0.2, 0.5, DREIECK, 0.01, 0.6) }
+        return 0.6
+    }
+    if h == 14 {
+        stimme(mut e, s, art, 0.0, 1.5, 0.3)
+        return 1.5
+    }
+    if h == 15 {
+        stimme(mut e, s, art, 0.0, 1.6, 0.5)
+        return 1.6
+    }
+    if h == 16 { return melodie(mut e, s, N_SEMMEL, 0.16, SINUS, 6000.0, 2.01) }
+    akkord(mut e, s, [349.0f32, 440.0f32], 0.45, SAEGE, 2200.0)
+}
+
+/// Klang ausloesen; `pruef`: Bit 1 Tempo fest, Bit 8 ohne Pegelausgleich
+fn spiele(mut e: Effekte, rate: f32, art0: u32, g: f32, pan: f32, pruef: u32, mut z: u32) {
+    let art = art0
+    if art == SCHREI { art = SCHREI0 + (zufall(mut z) * 4.0).to_u32() }
+    if art == MOTZ { art = MOTZ0 + (zufall(mut z) * 4.0).to_u32() }
+    if art.to_u64() >= ARTEN { art = HUPE + 1 }
+    if e.zeit - e.zuletzt[art.to_u64()] < 0.05 { return }
+    e.zuletzt[art.to_u64()] = e.zeit
+    let frei: u64 = PLAETZE
+    let alt: u64 = 0
+    let laufend: u64 = 0
+    let amin: u64 = 0xFFFF_FFFF_FFFF
+    let egal: u64 = 0
+    let emin: u64 = 0xFFFF_FFFF_FFFF
+    for i in 0..PLAETZE {
+        if !e.plaetze[i].an {
+            frei = i
+        } else {
+            if !e.plaetze[i].geht {
+                laufend += 1
+                if e.plaetze[i].alter < amin {
+                    amin = e.plaetze[i].alter
+                    alt = i
+                }
+            }
+            if e.plaetze[i].alter < emin {
+                emin = e.plaetze[i].alter
+                egal = i
+            }
+        }
+    }
+    if laufend >= STIMMEN { e.plaetze[alt].geht = true }
+    let s = if frei < PLAETZE { frei } else { egal }
+    let schl = art == SCHLUCK
+    let tempo: f32 = if schl || (pruef & 1) != 0 { 1.0 } else { 0.94 + zufall(mut z) * 0.12 }
+    let v = std.f32.min(1.2, g) * 0.55
+    e.zaehler += 1
+    // der Schluck geht wie im Original ungeregelt in die Mitte
+    let w = (klemm(pan, -1.0, 1.0) + 1.0) * 0.785_398_2
+    let p = Platz { an: true, art, alter: e.zaehler, dt: tempo / rate, norm: if (pruef & 8) != 0 { 1.0 } else { NORM[art.to_u64()] } }
+    p.gl = if schl { std.f32.min(1.2, g) } else { v * std.f32.cos(w) }
+    p.gr = if schl { p.gl } else { v * std.f32.sin(w) }
+    e.plaetze[s] = p
+    let l = baue(mut e, s, art, mut z)
+    e.plaetze[s].n = takte(l, tempo / rate)
+}
+
+fn misch(a: u64, b: u64, t: f32, m: f32) -> [f32; 3] {
+    let u = klemm(t, 0.0, 1.0)
+    let x = VOKALE[a]
+    let y = VOKALE[b]
+    [(x[0] + (y[0] - x[0]) * u) * m, (x[1] + (y[1] - x[1]) * u) * m, (x[2] + (y[2] - x[2]) * u) * m]
+}
+
+/// Tonhoehe, Lautstaerke und Formanten der Stimmen zur Zeit t
+fn stimmlage(p: Platz, art: u32, t: f32) -> (f32, f32, [f32; 3]) {
+    if art == BRUELL {
+        return ((62.0 + 26.0 * std.f32.sin(t * 1.3)) * (1.0 + 0.06 * std.f32.sin(t * 41.0)), std.f32.min(1.0, t * 3.0) * std.f32.min(1.0, (2.6 - t) * 1.6) * (1.0 + 0.4 * std.f32.sin(t * 57.0)), misch(V_U, V_A, std.f32.sin(t * 1.25), 0.55))
+    }
+    if art >= SCHREI0 && art < MOTZ0 {
+        let k = (art - SCHREI0).to_u64()
+        let f0: f32 = [330.0f32, 210.0f32, 270.0f32, 420.0f32][k]
+        let l: f32 = [1.1f32, 1.3f32, 0.9f32, 1.2f32][k]
+        let u = (t - 0.16) / 0.12
+        let a = misch(V_U, V_A, t * 7.0, 1.0)
+        let b = VOKALE[if k % 2 == 1 { V_O } else { V_AE }]
+        let m = klemm(t - 0.3, 0.0, 1.0)
+        return (f0 * (1.0 + 0.55 * std.f32.exp(- u * u) - t * 0.24) * (1.0 + 0.018 * std.f32.sin(t * (38.0 + k.to_f32() * 7.0))), std.f32.min(1.0, t * 22.0) * std.f32.min(1.0, (l - t) * 4.0), [a[0] + (b[0] - a[0]) * m, a[1] + (b[1] - a[1]) * m, a[2] + (b[2] - a[2]) * m])
+    }
+    if art >= MOTZ0 && art < HUPE {
+        let k = art - MOTZ0
+        let n = 5 + k
+        let l = n.to_f32() * 0.15 + 0.1
+        let x = t / 0.15
+        let i = std.num.min(x.to_u32(), 10)
+        let u = std.f32.fract(x)
+        let j = i.to_u64()
+        let f0: f32 = [120.0f32, 165.0f32, 105.0f32, 220.0f32][k.to_u64()]
+        return (f0 * (p.hoehe[j] + (p.hoehe[j + 1] - p.hoehe[j]) * u) * (if i + 1 == n { 1.35 } else { 1.0 }), std.f32.min(1.0, u * 7.0) * std.f32.min(1.0, (1.0 - u) * 5.0 + 0.12) * std.f32.min(1.0, (l - t) * 9.0), misch(p.folge[j].to_u64(), p.folge[j + 1].to_u64(), (u - 0.6) * 2.5, 1.0))
+    }
+    if art == HUPE + 12 {
+        let m = klemm(t * 4.0, 0.0, 1.0)
+        return (230.0 - t * 320.0, std.f32.min(1.0, t * 50.0) * std.f32.min(1.0, (0.24 - t) * 14.0), [900.0 - 300.0 * m, 1500.0 - 300.0 * m, 2900.0 - 300.0 * m])
+    }
+    if art == HUPE + 14 {
+        return ((74.0 - t * 14.0) * (1.0 + 0.1 * std.f32.sin(t * 63.0)), std.f32.min(1.0, t * 18.0) * std.f32.min(1.0, (1.4 - t) * 3.0) * (1.0 + 0.5 * std.f32.sin(t * 121.0)), misch(V_O, V_A, std.f32.sin(t * 2.4), 0.8))
+    }
+    (58.0 + 18.0 * std.f32.sin(t * 2.2) + 6.0 * std.f32.sin(t * 47.0), std.f32.min(1.0, t * 4.0) * std.f32.min(1.0, (1.6 - t) * 3.0), [260.0, 620.0, 1500.0])
+}
+
+/// Glaettung eines Sprungs um 1 an der Stelle p = 0 (p und Schrittweite in Schwingungen)
+@inline
+fn blep(p: f32, d: f32) -> f32 {
+    if p < d {
+        let x = p / d
+        return 0.5 * (x + x - x * x - 1.0)
+    }
+    if p > 1.0 - d {
+        let x = (p - 1.0) / d
+        return 0.5 * (x * x + x + x + 1.0)
+    }
+    0.0
+}
+
+fn stimme_takt(mut t: Teil, p: Platz, mut z: u32, mut aus: [f32]) {
+    let dt = p.dt
+    let zeit = t.i.to_f32() * TAKTF * dt
+    let (f, _, v) = stimmlage(p, t.form, zeit)
+    let (f1, h1, _) = stimmlage(p, t.form, zeit + TAKTF * dt)
+    let guete: [f32; 3] = [7.0, 9.0, 10.0]
+    for k in 0..3 { bandp(mut t.filter[k], TAU * v[k] * dt, guete[k]) }
+    let (a, b, c) = (t.filter[0], t.filter[1], t.filter[2])
+    let ph = t.ph.to_f32() * 2.328_306_4e-10
+    let inc = f * dt
+    let dinc = (f1 - f) * dt * 0.0625
+    let zittern: f32 = if t.form == HUPE + 14 { 0.12 } else { 0.0 }
+    let h = t.h0
+    let dh = (h1 - h) * 0.0625
+    for x in mut aus {
+        let r = rauschen(mut z)
+        ph += inc * (1.0 + zittern * 0.5 * r)
+        if ph >= 1.0 { ph -= 1.0 }
+        let q = (1.0 - 2.0 * ph) * (if ph < 0.6 { 1.0 } else { 0.4 }) + 1.4 * blep(ph, inc)
+        let ph6 = if ph >= 0.6 { ph - 0.6 } else { ph + 0.4 }
+        q += 0.12 * blep(ph6, inc)
+        q += rauschen(mut z) * t.g
+        x += (filt(mut a, q) + 0.7 * filt(mut b, q) + 0.35 * filt(mut c, q)) * h
+        h += dh
+        inc += dinc
+    }
+    t.h0 = h1
+    t.ph = (ph * 4_294_967_296.0).to_u32()
+    t.filter = [a, b, c]
+}
+
+fn rausch_takt(mut t: Teil, dt: f32, mut z: u32, mut aus: [f32]) {
+    let zeit = t.i.to_f32() * TAKTF * dt
+    if t.i == 0 || !t.fest {
+        let f = wert(t.lauf, zeit)
+        // erst ab 0,4 % Aenderung neu rechnen, wie das Original
+        if std.f32.abs(f - t.falt) > f * 0.004 {
+            t.falt = f
+            let w = std.f32.min(TAU * f * dt, 2.827)
+            if t.tp { tief(mut t.filter[0], w, t.q) } else { bandp(mut t.filter[0], w, t.q) }
+        }
+    }
+    let t1 = zeit + TAKTF * dt
+    let h1: f32 = if t.huelle == H_BOGEN {
+        let s = std.f32.sin(PI * std.f32.min(1.0, t1 / t.lauf.bt))
+        s * s
+    } else {
+        let x = t.g * std.f32.exp(- t.ab * t1)
+        if t.g2 != 0.0 { x += t.g2 * std.f32.exp(- t.ab2 * t1) }
+        if t.an > 0.0 { x *= std.f32.min(1.0, t.an * t1) }
+        x
+    }
+    let h = t.h0
+    let dh = (h1 - h) * 0.0625
+    let b = t.filter[0]
+    if t.huelle == H_KNISTER {
+        let kn = 3.0 * std.f32.exp(- t.ab2 * t1)
+        for x in mut aus {
+            let y = filt(mut b, rauschen(mut z))
+            x += y * (if zufall(mut z) < 0.0025 { h + kn } else { h })
+            h += dh
+        }
+    } else {
+        for x in mut aus {
+            x += filt(mut b, rauschen(mut z)) * h
+            h += dh
+        }
+    }
+    t.filter[0] = b
+    t.h0 = h1
+}
+
+fn teil_takt(mut t: Teil, p: Platz, tab: Tabellen, mut z: u32, mut aus: [f32]) {
+    let dt = p.dt
+    if t.was == TON {
+        let t1 = (t.i + 1).to_f32() * TAKTF * dt
+        let f1 = if t.fest { t.f0 } else { wert(t.lauf, t1) * dt }
+        let h1 = t.g * std.f32.min(1.0, t1 / t.an) * std.f32.exp(- t.ab * t1 / t.dauer) * klemm((t.dauer - t1) * 100.0, 0.0, 1.0)
+        schwinge(tab, t.form, mut t.ph, t.f0, f1, t.h0, h1, mut aus)
+        t.f0 = f1
+        t.h0 = h1
+    } else if t.was == RAUSCH {
+        rausch_takt(mut t, dt, mut z, mut aus)
+    } else if t.was == STIMME {
+        stimme_takt(mut t, p, mut z, mut aus)
+    } else {
+        let t1 = (t.i + 1).to_f32() * TAKTF * dt
+        let f1 = 230.0 * std.f32.exp(-8.0388 * std.f32.min(t1, 0.11)) * dt
+        let h1 = if t1 < 0.02 { 5.0 * t1 } else { 0.1 * std.f32.exp(-38.376_42 * (std.f32.min(t1, 0.14) - 0.02)) }
+        if t.i + 1 >= t.n { h1 = 0.0 }
+        schwinge(tab, SINUS, mut t.ph, t.f0, f1, t.h0, h1, mut aus)
+        t.f0 = f1
+        t.h0 = h1
+    }
+    t.i += 1
+    if t.i >= t.n { t.was = LEER }
+}
+
+/// Alle laufenden Klaenge zu l und r addieren (128 Werte)
+fn effekte_bild(mut e: Effekte, tab: Tabellen, mut z: u32, mut puffer: [f32], mut l: [f32], mut r: [f32]) {
+    for s in 0..PLAETZE {
+        if !e.plaetze[s].an { continue }
+        let p = e.plaetze[s]
+        for x in mut puffer { x = 0.0 }
+        for k in s * TEILE..s * TEILE + p.teile {
+            if e.teile[k].was == LEER { continue }
+            let j: u64 = 0
+            if e.teile[k].warte >= 8 {
+                e.teile[k].warte -= 8
+                continue
+            }
+            j = e.teile[k].warte.to_u64()
+            e.teile[k].warte = 0
+            while j < 8 && e.teile[k].was != LEER {
+                teil_takt(mut e.teile[k], p, tab, mut z, mut puffer[j * TAKT..j * TAKT + TAKT])
+                j += 1
+            }
+        }
+        if p.tp > 0.0 {
+            if p.art == VERLOREN {
+                for j in 0..8 {
+                    let t = (p.i.to_u64() + j).to_f32() * TAKTF * p.dt
+                    tief(mut p.filter, TAU * (700.0 + 500.0 * std.f32.abs(std.f32.sin(t * 7.0))) * p.dt, p.tpq)
+                    filtre(mut p.filter, mut puffer[j * TAKT..j * TAKT + TAKT])
+                }
+            } else {
+                if p.i == 0 { tief(mut p.filter, TAU * p.tp * p.dt, p.tpq) }
+                filtre(mut p.filter, mut puffer)
+            }
+        }
+        if p.tanh > 0.0 { for x in mut puffer { x = std.f32.tanh(x * p.tanh) } }
+        // der Schlucker und das Ende eines verdraengten Klangs
+        let b = p.blende
+        let db: f32 = if p.geht { -0.004 } else { 0.0 }
+        for i in 0..l.len() {
+            let x = puffer[i] * p.norm * b
+            l[i] += x * p.gl
+            r[i] += x * p.gr
+            b = std.f32.max(0.0, b + db)
+        }
+        p.blende = b
+        p.i += 8
+        if p.i >= p.n || b <= 0.0 { p.an = false }
+        e.plaetze[s] = p
+    }
+}

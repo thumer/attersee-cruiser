@@ -1,0 +1,151 @@
+// Klangwerk des Attersee Cruisers: alle Geraeusche, Motoren und Radiosender, vollstaendig gerechnet, ohne Tondateien.
+// Laeuft als WebAssembly im AudioWorklet (app/klang-werk.js). Portiert aus klang.js, main.js (ton, schluck) und gta.js (motorton).
+//
+// SCHNITTSTELLE
+//   k_init(rate: f32, mobil: u32) -> u64            Griff (BigInt in JS), 0 = kein Speicher
+//   k_bild(h, l: mut [f32], r: mut [f32])           rechnet l.len() Werte je Seite, ueblich sind 128, andere Laengen gehen auch
+//   k_spiele(h, art: u32, g: f32, p: f32)           Klang ausloesen: Lautstaerke 0..1.2, Seite -1..1; derselbe Klang hoechstens alle 50 ms
+//   k_param(h, nr: u32, wert: f32)                  Spielgroesse setzen, siehe Tabelle
+//   k_radio(h, sender: u32)                         0 = aus, 1..5
+//   Ist TON = 0, werden k_spiele-Aufrufe verworfen.
+//
+// KLAENGE (art)
+//    0 krach        1 platsch      2 explosion    3 glas         4 wusch        5 zuend        6 geld         7 kiste
+//    8 stern        9 auftrag     10 verloren    11 werkstatt   12 schuss      13 bruell      14 gurgel
+//   15 schrei (zufaellig einer von 18..21)       16 motz (zufaellig einer von 22..25)         17 schluck (g = 1, p = 0)
+//   18 schrei0     19 schrei1     20 schrei2     21 schrei3     22 motz0       23 motz1       24 motz2       25 motz3
+//   26 hupe_elex   27 hupe_standard (fuer alle Boote ohne eigene Hupe)         28 hupe_renner 29 hupe_tunnel
+//   30 hupe_jetski 31 hupe_autoboot 32 hupe_traktor 33 hupe_goldyacht          34 hupe_disco  35 hupe_polizei
+//   36 hupe_sofaboot 37 hupe_ufo  38 hupe_ente   39 hupe_flamingo              40 hupe_masskrug 41 hupe_hai
+//   42 hupe_semmel 43 hupe_pirat  44 hupe_wanne  45 hupe_sumpfboot
+//
+// SPIELGROESSEN (nr) mit Anfangswert
+//    0 TON          1     E.ton: 1 an, 0 aus (blendet alles in 80 ms aus)
+//    1 WIND         0     E.wind 0..1
+//    2 REGEN        0     E.regen 0..1
+//    3 TEMPO        0     B.U in m/s, Vorzeichen egal
+//    4 GAS          0     B.gas -1..1, Vorzeichen egal
+//    5 GTA          0     0 = ruhiger Elektromotor, 1 = Motor, Horn und Feuer aus dem GTA-Modus
+//    6 MOTOR        0     0 elektro (elex, ufo), 1 klein (Boot unter 4 m), 2 gross (alle anderen), 3 diesel (traktor)
+//    7 STEUER       1     1 = Spieler sitzt in einem Boot, das noch schwimmt; 0 = Motor stumm
+//    8 LUFT         0     > 0 = Boot springt gerade, Motor dreht hoch
+//    9 SIRENE       0     1 = es wird gefahndet (Sterne > 0)
+//   10 SIRENE_FERN  1e9   Abstand zum naechsten Polizeiboot in m, ab 400 stumm
+//   11 SIRENE_SEITE 0     -1..1, Mitte wie im Original
+//   12 FEUER_FERN   1e9   Abstand zum naechsten Feuer in m (eigenes Boot brennt: 3), ab 200 stumm
+//   13 SCHWIMMT     0     1 = Spieler schwimmt, Radio leiser
+//   14 PAUSE        0     1 = Menue offen: Radio leise, Motor, Horn und Feuer stumm
+//   15 RADIO        1     zusaetzlicher Radioregler 0..1 (die Grundpegel .42 und .10 stehen hier im Klangwerk)
+//   31 PRUEFUNG     0     nur fuer Tests, Summe aus: 1 Tempo der Klaenge fest, 2 ohne Endregler, 4 Radio roh, 8 ohne Pegelausgleich, 16 ohne Wasser
+//
+// SENDER: 0 aus, 1 Radio Voecklabeach, 2 Zupf FM, 3 Bass Attergau, 4 Seegras Sound, 5 Hoellengebirge Metal
+namespace klang
+
+const BILD: u64 = 128
+
+pub struct Werk {
+    rate: f32
+    mobil: bool
+    z: u32
+    p: Vec<f32>
+    tab: Tabellen
+    effekte: Effekte
+    betten: Betten
+    radio: Radio
+    ende: Kompressor
+    l: Vec<f32>
+    r: Vec<f32>
+    m: Vec<f32>
+    s: Vec<f32>
+    puffer: Vec<f32>
+    /// geglaetteter Hauptschalter
+    an: f32
+    /// bereits ausgegebene Werte des letzten Bildes
+    weg: u64
+}
+
+@export("k_init")
+pub fn k_init(rate: f32, mobil: u32) -> u64 {
+    let p: Vec<f32> = Vec.filled(32, 0.0)
+    p[P_TON] = 1.0
+    p[P_STEUER] = 1.0
+    p[P_SIRENE_FERN] = 1.0e9
+    p[P_FEUER_FERN] = 1.0e9
+    p[P_RADIO] = 1.0
+    let g = Werk {
+        rate, mobil: mobil != 0, z: 20_240_601, p, tab: tabellen_neu(), effekte: effekte_neu(), betten: betten_neu(rate, mobil != 0), radio: radio_neu(rate)
+        ende: kompressor_neu(rate, -24.0, 12.0)
+        l: Vec.filled(BILD, 0.0), r: Vec.filled(BILD, 0.0), m: Vec.filled(BILD, 0.0), s: Vec.filled(BILD, 0.0), puffer: Vec.filled(BILD, 0.0), an: 1.0, weg: BILD
+    }
+    match std.hot.try_box_new(move g) { .Ok(h) => h, .Err(_) => 0 }
+}
+
+@export("k_param")
+pub fn k_param(h: u64, nr: u32, wert: f32) {
+    let g = std.hot.box_take<Werk>(h)
+    if nr < 32 && wert.is_finite() { g.p[nr.to_u64()] = wert }
+    std.hot.box_put(h, move g)
+}
+
+@export("k_spiele")
+pub fn k_spiele(h: u64, art: u32, g: f32, p: f32) {
+    let w = std.hot.box_take<Werk>(h)
+    if w.p[P_TON] > 0.5 && g > 0.0 && p.is_finite() { spiele(mut w.effekte, w.rate, art, g, p, w.p[P_PRUEF].to_u32(), mut w.z) }
+    std.hot.box_put(h, move w)
+}
+
+@export("k_radio")
+pub fn k_radio(h: u64, sender: u32) {
+    let g = std.hot.box_take<Werk>(h)
+    radio_waehle(mut g.radio, if sender > 5 { 0 } else { sender })
+    std.hot.box_put(h, move g)
+}
+
+fn werk_bild(mut g: Werk) {
+    let pruef = g.p[P_PRUEF].to_u32()
+    for x in mut g.l { x = 0.0 }
+    for x in mut g.r { x = 0.0 }
+    for x in mut g.m { x = 0.0 }
+    betten_bild(mut g.betten, g.p, g.tab, g.rate, g.mobil, mut g.z, mut g.puffer, mut g.m, mut g.s)
+    let w = (klemm(g.p[P_SIRENE_SEITE], -1.0, 1.0) + 1.0) * 0.785_398_2
+    let sl = 1.414_213_6 * std.f32.cos(w)
+    let sr = 1.414_213_6 * std.f32.sin(w)
+    for i in 0..BILD {
+        g.l[i] = g.m[i] + g.s[i] * sl
+        g.r[i] = g.m[i] + g.s[i] * sr
+    }
+    effekte_bild(mut g.effekte, g.tab, mut g.z, mut g.puffer, mut g.l, mut g.r)
+    g.effekte.zeit += (BILD.to_f32() / g.rate).to_f64()
+    radio_bild(mut g.radio, g.p, g.tab, mut g.z, mut g.l, mut g.r)
+    let laut: f32 = if g.mobil { 2.4 } else { 1.0 }
+    let a = g.an
+    let da = ((if g.p[P_TON] > 0.5 { 1.0f32 } else { 0.0f32 }) - a) * (1.0 - std.f32.exp(-1600.0 / g.rate)) / 128.0
+    for i in 0..BILD {
+        g.l[i] *= laut * a
+        g.r[i] *= laut * a
+        a += da
+    }
+    g.an = a
+    if (pruef & 2) == 0 { komprimiere(mut g.ende, mut g.l, mut g.r) }
+}
+
+@export("k_bild")
+pub fn k_bild(h: u64, mut l: [f32], mut r: [f32]) {
+    let g = std.hot.box_take<Werk>(h)
+    let n = std.num.min(l.len(), r.len())
+    let i: u64 = 0
+    while i < n {
+        if g.weg >= BILD {
+            werk_bild(mut g)
+            g.weg = 0
+        }
+        let k = std.num.min(n - i, BILD - g.weg)
+        for j in 0..k {
+            l[i + j] = g.l[g.weg + j]
+            r[i + j] = g.r[g.weg + j]
+        }
+        g.weg += k
+        i += k
+    }
+    std.hot.box_put(h, move g)
+}
