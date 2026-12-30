@@ -132,7 +132,7 @@ public sealed partial class Land
     /// <summary>Haengt den Ring um die Kamera an die bewegliche Teileliste an. m: Lage relativ zur Kamera (x, z), Hoehe absolut</summary>
     public void Ring(Vector3 C, List<RaytracingInstanceDescription> ziel)
     {
-        RingZahl = 0; if (vFarn == null || C.Y > 90) return; float bo = Grob(C.X, C.Z); if (C.Y - MathF.Max(bo, 0) > 32) return; int ci = (int)MathF.Floor(C.X / ZW), cj = (int)MathF.Floor(C.Z / ZW); const int R = 33;
+        RingZahl = 0; if (vFarn == null || C.Y > 700) return; float bo = Grob(C.X, C.Z); if (C.Y - MathF.Max(bo, 0) > 32) return; int ci = (int)MathF.Floor(C.X / ZW), cj = (int)MathF.Floor(C.Z / ZW); const int R = 33;
         if (ci != ringX || cj != ringZ)
         {
             ringX = ci; ringZ = cj; var neu = new List<(int, int)>(); for (int j = -R; j <= R; j++) for (int i = -R; i <= R; i++) if (i * i + j * j <= R * R && !zellen.ContainsKey(Zk(ci + i, cj + j))) neu.Add((ci + i, cj + j)); if (neu.Count > 0) { var e = new Halt[neu.Count][]; if (neu.Count > 60) Parallel.For(0, e.Length, q => e[q] = Zelle(neu[q].Item1, neu[q].Item2)); else for (int q = 0; q < e.Length; q++) e[q] = Zelle(neu[q].Item1, neu[q].Item2); for (int q = 0; q < e.Length; q++) zellen[Zk(neu[q].Item1, neu[q].Item2)] = e[q]; }
