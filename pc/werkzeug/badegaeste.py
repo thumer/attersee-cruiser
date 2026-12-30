@@ -106,17 +106,25 @@ class Datei:
         k = json.dumps(s.kopf, separators=(',', ':')).encode(); k += b' '*(-len(k) % 4); s.kopf.update(); d = b'BAD1'+struct.pack('<4I', len(k), s.nv, s.ni, s.nb)+k+b''.join(s.E)+b''.join(s.I)+b''.join(s.B); open(ziel, 'wb').write(zlib.compress(d, 9) if os.environ.get('DICHT', '1') == '1' and s is GROSS else d); print('DATEI', ziel, os.path.getsize(ziel), 'Ecken', s.nv, 'Dreiecke', s.ni//3)
 GROSS, KLEIN = Datei(), Datei()
 def dreiecke(F): D, m = [], []; [(D.append([f[0], f[i], f[i+1]]), m.append(s)) for f, s in F for i in range(1, len(f)-1)]; return np.array(D), np.array(m)
-def duenner(N, anteil, wahl=None):      # ausgeduennte Fassung; Normale, Farbe und Gewicht von der naechsten alten Ecke desselben Stoffs
-    V, No, st, c, w, a = N.feld(); D, m = dreiecke(N.F); g = np.ones(len(D), bool) if wahl is None else wahl(D, m); D, m = D[g], m[g]; me = bpy.data.meshes.new('d'); me.from_pydata(V.tolist(), [], D.tolist()); me.polygons.foreach_set('material_index', m.astype(np.int32)); [me.materials.append(None) for _ in STOFFE]; me.polygons.foreach_set('material_index', m.astype(np.int32)); o = bpy.data.objects.new('d', me); bpy.context.collection.objects.link(o)
-    bm = bmesh.new(); bm.from_mesh(me); bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=.00005); bm.to_mesh(me); bm.free(); md = o.modifiers.new('d', 'DECIMATE'); md.ratio = anteil; bpy.context.view_layer.update(); e = o.evaluated_get(bpy.context.evaluated_depsgraph_get()); q = e.to_mesh(); q.calc_loop_triangles(); X = np.array([v.co for v in q.vertices]); T = [(tuple(t.vertices), q.polygons[t.polygon_index].material_index) for t in q.loop_triangles]; e.to_mesh_clear(); bpy.data.objects.remove(o); nr, VI, F = {}, [], []; kd_ = {}
-    for i in set(m.tolist()): I = np.where(st == i)[0]; t = kd_[i] = KDTree(len(I)); [t.insert(V[j], j) for j in I]; t.balance()
+def duenner(N, anteil, wahl=None):      # ausgeduennte Fassung; Gewicht, Farbe und Normale wandern beim Ausduennen mit, Stoffraender bleiben stehen
+    V, No, st, c, w, a = N.feld(); D, m = dreiecke(N.F); g = np.ones(len(D), bool) if wahl is None else wahl(D, m); D, m = D[g], m[g]; me = bpy.data.meshes.new('d'); me.from_pydata(V.tolist(), [], D.tolist()); [me.materials.append(None) for _ in STOFFE]; me.polygons.foreach_set('material_index', m.astype(np.int32))
+    for nn, f in (('q_no', No), ('q_c', c), ('q_a', np.stack([a, a, a], 1))): me.attributes.new(nn, 'FLOAT_VECTOR', 'POINT').data.foreach_set('vector', np.asarray(f, 'f4').ravel())
+    nw = w.shape[1]; [me.attributes.new(f'q_w{k}', 'FLOAT_VECTOR', 'POINT').data.foreach_set('vector', np.asarray(np.pad(w, ((0, 0), (0, -nw % 3)))[:, k*3:k*3+3], 'f4').ravel()) for k in range((nw+2)//3)]
+    o = bpy.data.objects.new('d', me); bpy.context.collection.objects.link(o); bm = bmesh.new(); bm.from_mesh(me); bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=.00005); bm.verts.ensure_lookup_table(); rand = [v.index for v in bm.verts if any(len(e.link_faces) == 1 or len({f.material_index for f in e.link_faces}) > 1 for e in v.link_edges) and any(STOFFE[f.material_index] == 'stoff' for f in v.link_faces)]; nz = len(bm.verts); bm.to_mesh(me); bm.free()
+    md = o.modifiers.new('d', 'DECIMATE'); md.ratio = anteil
+    if len(rand) and len(rand) < nz*.5: fr = o.vertex_groups.new(name='frei'); fr.add(range(nz), 1, 'REPLACE'); fr.add(rand, .35, 'REPLACE'); md.vertex_group = 'frei'; md.vertex_group_factor = 4
+    bpy.context.view_layer.update(); e = o.evaluated_get(bpy.context.evaluated_depsgraph_get()); q = e.to_mesh(); q.calc_loop_triangles(); X = np.array([v.co for v in q.vertices]); T = [(tuple(t.vertices), q.polygons[t.polygon_index].material_index) for t in q.loop_triangles]
+    def feld(nn): f = np.empty(len(X)*3, 'f4'); q.attributes[nn].data.foreach_get('vector', f); return f.reshape(-1, 3).astype(float)
+    n2, c2, a2 = feld('q_no'), feld('q_c'), feld('q_a')[:, 0]; w2 = np.concatenate([feld(f'q_w{k}') for k in range((nw+2)//3)], 1)[:, :nw].clip(0); n2 /= L(n2, axis=1)[:, None]+1e-9; w2 /= np.maximum(w2.sum(1), 1e-9)[:, None]; e.to_mesh_clear(); bpy.data.objects.remove(o); nr, VI, F = {}, [], []
     for t, s in T:
         f = []
         for x in t:
-            if (x, s) not in nr: nr[x, s] = len(VI); VI.append((x, kd_[s].find(X[x])[1], s))
+            if (x, s) not in nr: nr[x, s] = len(VI); VI.append((x, s))
             f.append(nr[x, s])
         F.append(f)
-    i = np.array([x[0] for x in VI]); j = np.array([x[1] for x in VI]); return X[i], No[j], np.array([x[2] for x in VI]), c[j], w[j], a[j], np.array(F)
+    i = np.array([x[0] for x in VI]); s = np.array([x[1] for x in VI]); I = np.where(st == SN['auge'])[0]; t = KDTree(max(1, len(I))); [t.insert(V[j], int(j)) for j in I]; t.balance(); C = c2[i]
+    for j in np.where(s == SN['auge'])[0]: C[j] = c[t.find(X[i[j]])[1]]      # Iris nicht mit dem Weiss vermischen
+    return X[i]+n2[i]*(s == SN['stoff'])[:, None]*.0022, n2[i], s, C, w2[i], a2[i], np.array(F)
 FPS = 12; ERG = []
 def gast(name, k, gr, haut, haarf, kleid, frisur, brille, bart, T, pose, ort, yaw, sitz=None, dinge=(), kleidf=None, blick=0, **mehr):
     """pose(t, zf) -> (Haltungen, Verschiebung des Beckens); zf = Hoehe des Bodens in Koerpermassen; sitz: Hoehe der Sitzflaeche ueber dem Boden, None = steht"""
@@ -156,7 +164,7 @@ def gast(name, k, gr, haut, haarf, kleid, frisur, brille, bart, T, pose, ort, ya
         if not leicht:
             for nn, m in (('koerper', N), ('kopf', N2)): V, No, st, c, w, a = m.feld(); x[nn] = D.netz(V, No, st, c, w, a, dreiecke(m.F)[0])
         else:
-            x['koerper'] = D.netz(*duenner(N, 2300/max(1, len(dreiecke(N.F)[0])))); V2, No2, st2, c2, w2, a2 = N2.feld(); kap = len(N2.V[0]); mu = SN['haar']
+            x['koerper'] = D.netz(*duenner(N, 3300/max(1, len(dreiecke(N.F)[0])))); V2, No2, st2, c2, w2, a2 = N2.feld(); kap = len(N2.V[0]); mu = SN['haar']
             x['kopf'] = D.netz(*duenner(leichthaar(N2, frisur, hf), .55))
         x['bahn0'] = D.nb; D.B.append(q.tobytes()); D.nb += q.size; D.kopf['gaeste'].append(x)
     print('GAST', name, 'Dreiecke', len(dreiecke(N.F)[0]), 'Kopf', len(dreiecke(N2.F)[0]), 'Bilder', n, 'Vorzeichenbruch', bruch, 'Schluss', bool((np.sum(B[-1, :, :4]*B[0, :, :4], 1) > 0).all()), 'Hoehe', (N.feld()[0][:, 2]).min().round(3), N.feld()[0][:, 2].max().round(3), flush=True)
