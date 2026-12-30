@@ -2,8 +2,8 @@
 // Kamera: Belichtung messen, Ueberstrahlung, Filmkurve, Koernung. uK[0]: Ziel, Quelle, Ueberstrahlung, Mess-Puffer
 [numthreads(1, 1, 1)] void messen()
 {
-    Texture2D<float4> Q = ResourceDescriptorHeap[uK[0].y]; float s = 0, w = 0; [loop] for (int y = 0; y < 40; y++) [loop] for (int x = 0; x < 64; x++) { float2 u = (float2(x, y)+.5)/float2(64, 40); float g = exp(-dot((u-float2(.5, .55))*float2(1.6, 1.9), (u-float2(.5, .55))*float2(1.6, 1.9))*1.6)+.12; float l = hell(Q.SampleLevel(sK, u, 0).rgb)/uBel; s += g*log2(clamp(l, 1e-4, 1e3)); w += g; }
-    RWByteAddressBuffer A = ResourceDescriptorHeap[uK[0].w]; float z = s/w, a = asfloat(A.Load(0)); a = uK[1].x != 0 ? z : lerp(a, z, 1-exp(-uDt*1.7)); A.Store(0, asuint(a));
+    Texture2D<float4> Q = ResourceDescriptorHeap[uK[0].y]; float s = 0, w = 0, am = 0; [loop] for (int y = 0; y < 40; y++) [loop] for (int x = 0; x < 64; x++) { float2 u = (float2(x, y)+.5)/float2(64, 40); float g = exp(-dot((u-float2(.5, .55))*float2(1.6, 1.9), (u-float2(.5, .55))*float2(1.6, 1.9))*1.6)+.12; float l = hell(Q.SampleLevel(sK, u, 0).rgb)/uBel; l = clamp(l, 1e-4, 1e3); s += g*log2(l); am += g*l; w += g; }
+    RWByteAddressBuffer A = ResourceDescriptorHeap[uK[0].w]; float z = s/w; z += .8*max(0, log2(am/w)-z-1.7)*smoothstep(-6.5, -4, z); /* Sonnenflecken im dunklen Wald: auf die Lichter ruecksicht nehmen */ float a = asfloat(A.Load(0)); a = uK[1].x != 0 ? z : lerp(a, z, 1-exp(-uDt*1.7)); A.Store(0, asuint(a));
 }
 [numthreads(8, 8, 1)] void runter(uint2 p : SV_DispatchThreadID)
 {

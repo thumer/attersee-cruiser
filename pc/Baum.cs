@@ -47,6 +47,15 @@ public sealed class Baum
             }
         }
     }
+    /// <summary>Lange Schoesslinge, die aus der Strauchkrone herausragen, mit Blaettern in zwei Zeilen</summary>
+    void Triebe(int n, float H, float R, float blattm)
+    {
+        for (int i = 0; i < n; i++)
+        {
+            float w = r.U(0, 6.2832f), st = r.U(.15f, 1), hh = H * r.U(.75f, 1.18f) * (.55f + .45f * st); var a = new Vector3(MathF.Cos(w), Sin(w), 0); var p0 = a * R * .15f + new Vector3(0, 0, .15f); var p2 = a * R * r.U(.95f, 1.22f) * MathF.Sqrt(MathF.Max(.05f, 1.15f - st)) + new Vector3(r.N() * .1f, r.N() * .1f, hh); var p1 = (p0 + p2) / 2 + new Vector3(-a.X * .1f, -a.Y * .1f, .35f); Vector3 Q(float t) => p0 * (1 - t) * (1 - t) + p1 * 2 * t * (1 - t) + p2 * t * t - new Vector3(0, 0, .22f * t * t * t * (1.2f - st)); if (stufe < 2) for (int k = 0; k < 3; k++) Ast(Q(.4f + k * .2f), Q(.6f + k * .2f), .008f - k * .002f, .006f - k * .002f, .02f, 3);
+            int m = (int)((stufe == 0 ? 34 : stufe == 1 ? 10 : 3) * (H / 2.6f)); for (int j = 0; j < m; j++) { float t = .45f + .55f * (j + r.R() * .5f) / m; var c = Q(t); var d = E(Q(MathF.Min(1, t + .02f)) - Q(t - .02f)); var s = E(Vector3.Cross(d, new Vector3(0, 0, 1)) + r.N3() * .15f) * (j % 2 * 2 - 1); float l = blattm * gross * r.U(.75f, 1.3f) * (1.15f - .5f * (t - .45f)); var ax = E(s + d * .45f + new Vector3(0, 0, .1f)); Blatt(c + ax * l * .55f, new Vector3(0, 0, 1) + r.N3() * .28f + d * .2f, l, l * .62f, .10f + .14f * (t - .5f), ax); }
+        }
+    }
     void Straehnen(int n, Func<float, float, float> huelle, float H, float z0, float laenge, float blattm)
     {
         if (stufe == 2) n /= 4; for (int j = 0; j < n; j++) { float t = r.U(.25f, 1), w = r.U(0, 6.2832f), R = huelle(t, w) * r.U(.45f, 1.02f); var p = new Vector3(MathF.Cos(w) * R, Sin(w) * R, z0 + (H - z0) * t); float L = MathF.Min(p.Z - .25f, laenge * r.U(.5f, 1.2f)); int m = Math.Max(2, (int)(L * 16 * MathF.Min(1, viel * 1.6f))); var aus = new Vector3(MathF.Cos(w), Sin(w), 0); Vector3 e = p; for (int i = 0; i < m; i++) { float u = (i + r.R()) / m; e = p + aus * .35f * Sin(u * 1.3f) * L * .25f + new Vector3(0, 0, -u * L) + r.N3() * .05f; Blatt(e, r.N3() + aus + new Vector3(0, 0, .3f), blattm * gross * r.U(.8f, 1.3f), blattm * gross * .30f, .15f * (1 - u), new Vector3(0, 0, -1) + r.N3() * .35f); } if (stufe == 0) Ast(p, e, .012f, .004f, .04f, 4); }
@@ -88,7 +97,7 @@ public sealed class Baum
             case 12: Krone((t, w) => 4.9f * vs * P(Sin(PI * (t * .66f + .30f)), .7f) * (1 + .14f * Sin(w * 3 + t * 4 + spielart)), 8.5f, .5f, 120, 1.25f, 1900, .16f, stamm: .02f, innen: .6f, zweig: .4f, hoch: .5f); break;
             case 13: Krone((t, w) => 4.1f * vs * P(Sin(PI * (t * .66f + .28f)), .62f) * (1 + .14f * Sin(w * 3 + t * 3 + spielart)), 7, .9f, 82, 1.0f, 2000, .17f, stamm: .018f, innen: .55f, flach: .62f, hoch: .8f); break;
             case 14: Krone((t, w) => 5.8f * vs * P(Sin(PI * (t * .76f + .20f)), .62f) * (1 + .08f * Sin(w * 3 + t * 4 + spielart)), 15, 1.6f, 105, 1.65f, 1250, .22f, stamm: .02f, innen: .6f); break;
-            default: Krone((t, w) => 1.75f * vs * P(Sin(PI * (t * .62f + .34f)), .55f) * (1 + .16f * Sin(w * 3 + t * 4 + spielart) + .08f * Sin(w * 5)), 2.6f, .12f, 62, .48f, 6500, .095f, stamm: .012f, innen: .45f, zweig: .6f); break;
+            default: Krone((t, w) => 1.75f * vs * P(Sin(PI * (t * .62f + .34f)), .55f) * (1 + .16f * Sin(w * 3 + t * 4 + spielart) + .08f * Sin(w * 5)), 2.45f, .12f, 58, .43f, 5000, .115f, stamm: .012f, innen: .45f, zweig: .6f); Triebe(34, 2.6f, 1.75f * vs, .125f); break;
         }
         // Blatt: nah ein spitzes Oval aus vier Dreiecken, sonst eine Raute; an der Mittelrippe leicht gefaltet
         sechs = Sechs(art, stufe);

@@ -9,7 +9,7 @@ Dieser Zweig (`hyperreal`) macht aus dem Browserspiel ein natives Windows-Spiel 
 
 **Starten:** `Attersee Real starten.cmd` doppelklicken. Beim ersten Mal wird das Spiel gebaut.
 
-**Voraussetzungen:** Windows 11, NVIDIA GeForce RTX mit aktuellem Treiber (der Entrauscher steckt im Treiber und wird nicht mitgeliefert), rund 6 GB freier Grafikspeicher, WebView2 (in Windows 11 enthalten), zum Bauen das .NET SDK 11.
+**Voraussetzungen:** Windows 11, NVIDIA GeForce RTX mit aktuellem Treiber (der Entrauscher steckt im Treiber und wird nicht mitgeliefert), rund 8 GB freier Grafikspeicher in 4K, WebView2 (in Windows 11 enthalten), zum Bauen das .NET SDK 11.
 
 **Zusätzliche Tasten:** F11 oder Alt+Enter Vollbild, F3 Messwerte. „Bildqualität“ steht bei den Einstellungen, „Automatisch“ hält etwa 60 Bilder pro Sekunde.
 
@@ -18,11 +18,13 @@ Dieser Zweig (`hyperreal`) macht aus dem Browserspiel ein natives Windows-Spiel 
 | Stufe | gerechnet in | offener See | Badeplatz |
 |---|---|---|---|
 | 1, zwei Strahlen je Bildpunkt | 3840 × 2054 | 38,5 | 53,1 |
-| 2 | 3840 × 2054 | 23,7 | 30,4 |
-| 3 | 2560 × 1369 | 13,1 | 15,9 |
-| 4 | 2259 × 1208 | 10,7 | 13,2 |
-| 5 | 1920 × 1027 | 8,8 | 10,9 |
+| 2 | 3840 × 2054 | 23,6 | 31,0 |
+| 3 | 2560 × 1369 | 12,5 | 16,1 |
+| 4 | 2259 × 1208 | 10,6 | 13,5 |
+| 5 | 1920 × 1027 | 8,7 | 10,8 |
 | 6 | 1280 × 685 | 5,8 | 6,8 |
+
+Zu Fuß an Land sind es auf Stufe 4 auf der Wiese 10,3 und im Wald 10,9 ms. Gras, Blumen, Laub, Farne, Moos und Zweige stehen als echte Geometrie rund um die Kamera, höchstens 60 m weit; auf dem offenen See kosten sie nichts.
 
 Gestreutes Licht rechnet Oberflächen nur mit ihrer mittleren Farbe, und schwache Strahlen enden zufällig früher, die übrigen zählen dafür mehr.
 
