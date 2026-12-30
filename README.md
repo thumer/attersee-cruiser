@@ -8,6 +8,16 @@ Mit dem Elektroboot über den echten Attersee, direkt im Browser. Gelände, Ufer
 
 ![Fahrt am Westufer](app/vorschau.jpg)
 
+## Drei Fassungen
+
+| Ordner | Fassung | Technik |
+|---|---|---|
+| `app/` | die Webseite für Handy und PC | JavaScript, three.js |
+| [`blood/`](blood/README.md) | dasselbe Spiel zum Vergleichen | Blood, WebAssembly |
+| [`pc/`](pc/README.md) | Attersee Real, das Windows-Spiel | C#, Direct3D 12, Path Tracing |
+
+Jeder Ordner ist für sich vollständig, samt eigenen Daten und Werkzeugen. Der Rest dieser Seite beschreibt die Webseite in `app/`.
+
 ## GTA-Modus: Grand Theft Attersee
 
 Im Hauptmenü anklicken. Der See ist voller Verrückter in Haien, Badewannen, Maßkrügen und Leberkässemmeln, und einige werfen Mollis. Du auch.
@@ -59,11 +69,11 @@ Dann `http://localhost:8124` öffnen. Nützliche Parameter: `?mobil` zeigt die H
 
 `tools/icon/icon.py` erzeugt alle Symbole aus `icon.svg`.
 
-`tools/platz.py` packt den Badeplatz und die Badegäste (`app/data/platz.bin`, `app/data/leute.bin`) aus den Daten des PC-Spiels im Zweig `hyperreal`; gezeichnet werden sie von `app/platz.js`. Die Schwanenfamilie (`app/data/schwaene.bin`, `app/schwaene.js`) schreibt dort `pc/werkzeug/schwan.py` mit `LEICHT=<Datei>`.
+`tools/platz.py` packt den Badeplatz und die Badegäste (`app/data/platz.bin`, `app/data/leute.bin`) aus den Daten des PC-Spiels im Ordner `pc/`; gezeichnet werden sie von `app/platz.js`. Die Schwanenfamilie (`app/data/schwaene.bin`, `app/schwaene.js`) schreibt `pc/werkzeug/schwan.py` mit `LEICHT=<Datei>`.
 
 ## Veröffentlichen
 
-Einmalig richtet `tools/azure-einrichten.sh` die Web-App, das Deployer-Konto und die GitHub-Secrets ein. Danach gilt: Jeder Push auf `main` baut das Spiel und lädt es über GitHub Actions in eine Azure Static Web App (siehe `.github/workflows/deploy.yml`). Die Anmeldung läuft über OpenID Connect, es liegt kein Azure-Passwort im Repository.
+Einmalig richtet `tools/azure-einrichten.sh` die Web-App, das Deployer-Konto und die GitHub-Secrets ein. Danach gilt: Jeder Push auf `main` baut das Spiel und lädt es über GitHub Actions in eine Azure Static Web App (siehe `.github/workflows/deploy.yml`). Änderungen, die nur `blood/` betreffen, lädt `deploy-blood.yml` in die zweite Web-App, `pc/` wird nicht veröffentlicht. Die Anmeldung läuft über OpenID Connect, es liegt kein Azure-Passwort im Repository.
 
 ## Quellen
 

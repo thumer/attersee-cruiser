@@ -1,0 +1,89 @@
+// Bootsarten: Sitze [vorne, links, oben], Masse, uebliches Tempo, Name im GTA-Modus. Nummer 0 ist das eigene Elektroboot.
+namespace cruiser
+
+pub struct Typ { n: str, sitz: [f64; 3], gast: [f64; 3] = [0.0; 3], mit_gast: bool = false, L: f64, B: f64, v: f64, segel: bool = false, steht: bool = false, gross: bool = false, wendig: f64 = 1.25, hupe: u32 = 27, name: str }
+pub const TYP: [Typ; 37] = [
+    Typ { n: "elex", sitz: [0.24, -0.38, 0.515], L: 6.1, B: 2.12, v: 26.0, hupe: 26, name: "dein Elektroboot" },
+    Typ { n: "motorboot", sitz: [0.02, -0.42, 0.46], L: 5.9, B: 2.15, v: 9.0, gast: [0.02, 0.42, 0.46], mit_gast: true, name: "das Motorboot" },
+    Typ { n: "holzboot", sitz: [0.02, -0.42, 0.46], L: 5.9, B: 2.15, v: 7.0, gast: [0.02, 0.42, 0.46], mit_gast: true, name: "das Holzboot" },
+    Typ { n: "planenboot", sitz: [0.0, 0.0, 0.4], L: 5.6, B: 2.05, v: 0.0, name: "das zugedeckte Boot" },
+    Typ { n: "ruderboot", sitz: [-0.37, 0.0, 0.33], L: 4.6, B: 1.45, v: 1.2, name: "das Ruderboot" },
+    Typ { n: "segelboot", sitz: [-1.9, 0.55, 0.65], L: 7.4, B: 2.5, v: 2.4, segel: true, name: "das Segelboot" },
+    Typ { n: "elektroboot", sitz: [0.8, -0.34, 0.52], L: 4.9, B: 1.85, v: 2.4, gast: [-0.3, 0.34, 0.52], mit_gast: true, name: "das Leihboot" },
+    Typ { n: "tretboot", sitz: [-0.32, -0.33, 0.75], L: 3.4, B: 1.6, v: 1.4, gast: [-0.32, 0.33, 0.75], mit_gast: true, name: "das Tretboot" },
+    Typ { n: "schwan", sitz: [-0.32, -0.33, 0.75], L: 3.4, B: 1.6, v: 1.4, gast: [-0.32, 0.33, 0.75], mit_gast: true, name: "den Schwan" },
+    Typ { n: "plaette", sitz: [-2.25, 0.0, 0.37], L: 7.2, B: 1.5, v: 1.6, name: "die Plätte" },
+    Typ { n: "sup", sitz: [-0.1, 0.0, 0.12], L: 3.3, B: 0.8, v: 1.1, steht: true, name: "das SUP" },
+    Typ { n: "kajak", sitz: [-0.14, 0.0, 0.16], L: 4.3, B: 0.65, v: 1.7, name: "das Kajak" },
+    Typ { n: "schlauchboot", sitz: [-0.68, 0.0, 0.66], L: 5.2, B: 2.1, v: 9.0, name: "das Schlauchboot" },
+    Typ { n: "katamaran", sitz: [-0.6, 0.75, 0.48], L: 5.2, B: 2.4, v: 3.2, gast: [-0.9, -0.7, 0.48], mit_gast: true, segel: true, name: "den Katamaran" },
+    Typ { n: "kajuetboot", sitz: [-0.95, -0.45, 0.96], L: 7.0, B: 2.5, v: 6.5, name: "das Kajütboot" },
+    Typ { n: "fischer", sitz: [-1.35, 0.0, 0.46], L: 5.4, B: 1.9, v: 2.2, name: "das Fischerboot" },
+    Typ { n: "rettung", sitz: [-0.42, -0.36, 0.74], L: 6.4, B: 2.35, v: 9.0, gast: [-0.42, 0.36, 0.74], mit_gast: true, name: "das Rettungsboot" },
+    Typ { n: "ausflug", sitz: [5.2, 0.0, 4.2], L: 26.0, B: 5.6, v: 4.4, steht: true, gross: true, wendig: 0.5, name: "das Ausflugsschiff" },
+    Typ { n: "windsurfer", sitz: [-0.85, -0.1, 0.12], L: 2.6, B: 0.7, v: 4.5, segel: true, steht: true, name: "das Surfbrett" },
+    Typ { n: "renner", sitz: [-1.5, -0.46, 0.88], L: 11.5, B: 2.5, v: 34.0, gast: [-1.5, 0.46, 0.88], mit_gast: true, hupe: 28, name: "den Flammenrenner" },
+    Typ { n: "tunnel", sitz: [-0.45, 0.0, 0.62], L: 5.8, B: 2.4, v: 38.0, wendig: 1.35, hupe: 29, name: "das Tunnelboot 77" },
+    Typ { n: "jetski", sitz: [-0.38, 0.0, 0.86], L: 3.2, B: 1.1, v: 27.0, wendig: 2.1, hupe: 30, name: "den Jetski" },
+    Typ { n: "hai", sitz: [-0.18, 0.0, 1.18], L: 7.6, B: 2.1, v: 30.0, hupe: 41, name: "den Hai" },
+    Typ { n: "ente", sitz: [-0.82, 0.0, 1.44], L: 4.8, B: 2.9, v: 22.0, wendig: 1.5, hupe: 38, name: "die Riesenente" },
+    Typ { n: "wanne", sitz: [-0.35, 0.0, 0.42], L: 2.9, B: 1.4, v: 20.0, wendig: 1.7, hupe: 44, name: "die Badewanne" },
+    Typ { n: "autoboot", sitz: [0.02, -0.36, 1.26], L: 6.0, B: 2.5, v: 24.0, gast: [0.02, 0.36, 1.26], mit_gast: true, hupe: 31, name: "den Straßenkreuzer" },
+    Typ { n: "pirat", sitz: [-3.15, 0.0, 2.47], L: 8.0, B: 2.8, v: 14.0, steht: true, wendig: 0.85, hupe: 43, name: "das Piratenschiff" },
+    Typ { n: "ufo", sitz: [-0.1, 0.0, 1.24], L: 4.8, B: 4.8, v: 33.0, wendig: 2.0, hupe: 37, name: "das UFO" },
+    Typ { n: "flamingo", sitz: [-0.35, 0.0, 0.32], L: 3.9, B: 3.3, v: 18.0, gast: [0.35, -0.35, 0.32], mit_gast: true, hupe: 39, name: "den Flamingo" },
+    Typ { n: "masskrug", sitz: [-0.82, 0.0, 0.84], L: 4.6, B: 2.1, v: 21.0, hupe: 40, name: "den Maßkrug" },
+    Typ { n: "semmel", sitz: [-0.92, 0.0, 1.15], L: 3.9, B: 2.7, v: 20.0, hupe: 42, name: "die Leberkässemmel" },
+    Typ { n: "sumpfboot", sitz: [-0.12, 0.0, 1.52], L: 5.0, B: 2.0, v: 26.0, hupe: 45, name: "das Sumpfboot" },
+    Typ { n: "sofaboot", sitz: [-0.42, -0.38, 0.88], L: 3.4, B: 2.4, v: 19.0, gast: [-0.42, 0.38, 0.88], mit_gast: true, wendig: 1.6, hupe: 36, name: "das Sofa" },
+    Typ { n: "traktor", sitz: [-0.82, 0.0, 1.56], L: 4.7, B: 2.6, v: 17.0, hupe: 32, name: "den Traktor" },
+    Typ { n: "polizei", sitz: [-0.12, -0.42, 0.88], L: 8.2, B: 2.7, v: 28.0, gast: [-0.12, 0.42, 0.88], mit_gast: true, hupe: 35, name: "das Polizeiboot" },
+    Typ { n: "goldyacht", sitz: [-0.95, -0.4, 3.15], L: 14.0, B: 3.7, v: 26.0, wendig: 0.85, hupe: 33, name: "die goldene Yacht" },
+    Typ { n: "disco", sitz: [-2.85, 0.0, 0.6], L: 6.8, B: 3.9, v: 13.0, steht: true, hupe: 34, name: "das Discofloß" }]
+pub const T_ELEX: u64 = 0
+pub const T_MOTORBOOT: u64 = 1
+pub const T_HOLZBOOT: u64 = 2
+pub const T_PLANENBOOT: u64 = 3
+pub const T_RUDERBOOT: u64 = 4
+pub const T_SEGELBOOT: u64 = 5
+pub const T_ELEKTROBOOT: u64 = 6
+pub const T_TRETBOOT: u64 = 7
+pub const T_SCHWAN: u64 = 8
+pub const T_PLAETTE: u64 = 9
+pub const T_SUP: u64 = 10
+pub const T_KAJAK: u64 = 11
+pub const T_SCHLAUCHBOOT: u64 = 12
+pub const T_KATAMARAN: u64 = 13
+pub const T_KAJUETBOOT: u64 = 14
+pub const T_FISCHER: u64 = 15
+pub const T_RETTUNG: u64 = 16
+pub const T_AUSFLUG: u64 = 17
+pub const T_WINDSURFER: u64 = 18
+pub const T_RENNER: u64 = 19
+pub const T_TUNNEL: u64 = 20
+pub const T_JETSKI: u64 = 21
+pub const T_HAI: u64 = 22
+pub const T_ENTE: u64 = 23
+pub const T_WANNE: u64 = 24
+pub const T_AUTOBOOT: u64 = 25
+pub const T_PIRAT: u64 = 26
+pub const T_UFO: u64 = 27
+pub const T_FLAMINGO: u64 = 28
+pub const T_MASSKRUG: u64 = 29
+pub const T_SEMMEL: u64 = 30
+pub const T_SUMPFBOOT: u64 = 31
+pub const T_SOFABOOT: u64 = 32
+pub const T_TRAKTOR: u64 = 33
+pub const T_POLIZEI: u64 = 34
+pub const T_GOLDYACHT: u64 = 35
+pub const T_DISCO: u64 = 36
+pub const WILD: [u64; 30] = [19, 19, 20, 20, 21, 21, 21, 22, 22, 23, 23, 24, 24, 25, 25, 26, 27, 27, 28, 29, 29, 30, 30, 31, 32, 32, 33, 33, 35, 36]
+pub const F_RUMPF: [f64; 8] = [14935265.0, 14935265.0, 1451583.0, 14935265.0, 5904924.0, 2050632.0, 14275264.0, 2106410.0]
+pub const F_PLANE: [f64; 7] = [1849958.0, 2576262.0, 9475482.0, 13486008.0, 2109498.0, 3104080.0, 8004390.0]
+pub const F_HEMD: [f64; 8] = [15132386.0, 2771578.0, 12075066.0, 3894098.0, 14726234.0, 2237739.0, 9417673.0, 14256796.0]
+pub const F_HAAR: [f64; 5] = [2759698.0, 985865.0, 5913632.0, 10122304.0, 7827562.0]
+pub const F_HOSE: [f64; 4] = [2110298.0, 9075292.0, 2303531.0, 4872762.0]
+pub const F_LACK: [f64; 9] = [13637656.0, 1724368.0, 1052948.0, 15263456.0, 16742928.0, 6953136.0, 567416.0, 15909376.0, 14690424.0]
+/// Nummer einer Bootsart nach dem Modellnamen, 9999 = keine
+pub fn typ_nr(n: str) -> u64 { for i in 0u64..37 { if TYP[i].n == n { return i } }
+    9999 }

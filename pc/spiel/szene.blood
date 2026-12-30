@@ -1,0 +1,33 @@
+// Szenenblock: was alle Shader eines Durchgangs wissen muessen (std140, siehe G_KOPF)
+namespace cruiser
+
+pub struct Szene { puf: [u32; 5] = [0; 5], d: [f32; 104] = [0.0; 104] }
+pub fn szene_neu() -> Szene needs { G } { let s = Szene {}
+    for i in 0u64..5 { s.puf[i] = G.puffer_leer(UBO, 416, LEB) }
+    G.ubo(0, s.puf[0])
+    s }
+fn Szene.v4(mut s: Szene, i: u64, x: f64, y: f64, z: f64, w: f64) { s.d[64 + i * 4] = x.to_f32()
+    s.d[65 + i * 4] = y.to_f32()
+    s.d[66 + i * 4] = z.to_f32()
+    s.d[67 + i * 4] = w.to_f32() }
+fn Szene.mat(mut s: Szene, i: u64, m: M4) { for k in 0u64..16 { s.d[i * 16 + k] = m.m[k].to_f32() } }
+/// vp, v: kamerarelativ (Ursprung = C)
+pub fn Szene.kamera(mut s: Szene, vp: M4, v: M4, C: V3, klipp: f64) { s.mat(0, vp)
+    s.mat(1, v)
+    s.v4(0, C.x, C.y, C.z, klipp) }
+pub fn Szene.schatten(mut s: Szene, nah: M4, s2: M4) { s.mat(2, nah)
+    s.mat(3, s2) }
+pub fn Szene.himmel(mut s: Szene, h: Himmel) {
+    s.v4(1, h.sonne.x, h.sonne.y, h.sonne.z, h.bed)
+    s.v4(2, h.farbe.x, h.farbe.y, h.farbe.z, h.decke)
+    s.v4(3, h.zenit.x, h.zenit.y, h.zenit.z, h.drehung)
+    s.v4(4, h.horizont.x, h.horizont.y, h.horizont.z, h.nacht)
+    s.v4(5, h.glanz.x, h.glanz.y, h.glanz.z, 1.0)
+}
+pub fn Szene.zeit(mut s: Szene, t: f64, unter: f64, s2an: f64, nahan: f64) { s.v4(6, t, unter, s2an, nahan) }
+pub fn Szene.versatz(mut s: Szene, v: V3) { s.v4(7, v.x, v.y, v.z, 0.0) }
+pub fn Szene.feuer(mut s: Szene, v: V3, st: f64) { s.v4(8, v.x, v.y, v.z, st) }
+pub fn Szene.bild(mut s: Szene, wind: f64, kern: f64, tx: f64, ty: f64) { s.v4(9, wind, kern, tx, ty) }
+/// hochladen und binden; je Durchgang ein eigener Puffer, damit der Treiber nicht warten muss
+pub fn Szene.lade(s: Szene, i: u64) needs { G } { G.puffer_teil_f(UBO, s.puf[i], 0, s.d)
+    G.ubo(0, s.puf[i]) }

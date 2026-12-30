@@ -1,4 +1,4 @@
-"""Badeplatz fuer die Webseite packen. Quelle: Ausgabe des PC-Spiels (Zweig hyperreal, WEBPLATZ=platz_roh.bin) und die leichten Badegaeste (pc/werkzeug/badegaeste.py).
+"""Badeplatz fuer die Webseite packen. Quelle: Ausgabe des PC-Spiels (Ordner pc, WEBPLATZ=platz_roh.bin) und die leichten Badegaeste (pc/werkzeug/badegaeste.py).
    blender -b --factory-startup --python tools/platz.py -- platz_roh.bin badegaeste_leicht.bin
    schreibt app/data/platz.bin und app/data/leute.bin (beide mit zlib verdichtet, gelesen von app/platz.js)"""
 import bpy, sys, struct, json, zlib, pathlib, numpy as np

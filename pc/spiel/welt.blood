@@ -1,0 +1,142 @@
+// Landschaft rund um den Attersee: Gelaende (BEV), Orthofoto (basemap.at), Baeume, Haeuser und Stege (OSM)
+namespace cruiser
+
+/// Blick eines Durchgangs: Kameraort, sichtbarer Kegel (kamerarelativ)
+@derive(Copy)
+pub struct Blick { c: V3 = V3 {}, k: Kegel, spiegel: bool = false }
+
+pub struct Fein { ix: u64, iy: u64, vao: u32 = 0, vb: u32 = 0, n: u32 = 0, y: f64 = 0.0, r: f64 = 230.0 }
+@derive(Copy)
+struct Kachel { st: u64 = 0, vao: u32 = 0, vb: u32 = 0, n: u32 = 0, tief: f64 = 0.0, hoch: f64 = 0.0 }
+@derive(Copy)
+struct Raster { n: u64, ib: u32, anz: u32 }
+/// Haeusergruppe
+@derive(Copy)
+struct Gruppe { vao: u32, vs: u32, n: u32, x: f64, y: f64, z: f64, r: f64 }
+/// Instanzen einer Zelle (Baeume, Steine, Schilf)
+@derive(Copy)
+struct Zelle { vao: u32, n: u32, idx: u32, x: f64, y: f64, z: f64, r: f64, weit: f64 = 0.0, d: f64 = 0.0, was: u32 = 0 }
+pub struct Haus { p: Vec<f64>, z: f64, h: f64, t: u64 }
+pub struct Steg { p: Vec<f64>, a: bool }
+pub struct Platz { n: str, k: str, x: f64, z: f64 }
+/// Gitter fuer schnelle Nachbarsuche: ab[zelle]..ab[zelle + 1] zeigt in liste
+struct Gitter { g: f64, w: u64, h: u64, ab: Vec<u32>, liste: Vec<u32> }
+
+struct WeltP { grob: u32 = 0, fein: u32 = 0, haus: u32 = 0, baum: u32 = 0, gras: u32 = 0, stein: u32 = 0, schilf: u32 = 0, s_haus: u32 = 0, s_baum: u32 = 0,
+    l_grob: i32 = 0, l_fein: i32 = 0, l_haus: i32 = 0, l_baum: [i32; 2] = [0; 2], l_stein: [i32; 2] = [0; 2], l_schilf: [i32; 2] = [0; 2], l_shaus: i32 = 0, l_sbaum: [i32; 2] = [0; 2], l_gras: i32 = 0 }
+pub struct Welt { mobil: bool, hw: u64 = 0, hh: u64 = 0, res: f64 = 10.0, z: Vec<u16>, fein: Vec<Fein>, fh: Vec<i16>, fi: Vec<u16>, f_da: Vec<u64>, feint: u32 = 0,
+    kacheln: Vec<Kachel>, raster: Vec<Raster>, gruppen: Vec<Gruppe>, wald: Vec<Zelle>, ufer: Vec<Zelle>, haeuser: Vec<Haus>, stege: Vec<Steg>, plaetze: Vec<Platz>, seen: Vec<Vec<f64>>,
+    hg: Gitter, sg: Gitter, sl: Vec<f64>, lin: Vec<f64>, buesche: Vec<f64>, trees: Vec<u8>, arten: Vec<u8>, p: WeltP = WeltP {}, ortho: u32 = 0, ober: u32 = 0, baum: u32 = 0, baumn: u32 = 0,
+    un: u64 = 8, up: u64 = 512, ufert: u32 = 0, uferid: u32 = 0, uid: Vec<f32>, soll: Vec<u32>, da: Vec<bool>, laedt: u64 = 0,
+    gras: Vec<f32>, gr: Vec<f64>, gb: u32 = 0, gv: u32 = 0, gn: u64 = 0, gR: f64 = 30.0, gx: f64 = 1e9, gz: f64 = 0.0, gan: bool = false,
+    s_tex: u32 = 0, s_fbo: u32 = 0, s_n: u32 = 2048, s_r: f64 = 170.0, s_alt: V3 = V3 { x: 1e9 }, s_so: V3 = V3 {}, s_an: bool = false, s_m: M4 = M4 { m: [0.0; 16] }, s_c: V3 = V3 {} }
+
+fn gitter(g: f64, w: u64, h: u64) -> Gitter { Gitter { g, w, h, ab: [], liste: [] } }
+/// Eintraege als (Zelle, Nummer) einsortieren
+fn Gitter.fuelle(mut q: Gitter, e: Vec<(u32, u32)>) {
+    let n = q.w * q.h
+    q.ab = Vec.filled(n + 1, 0u32)
+    q.liste = Vec.filled(e.len(), 0u32)
+    for i in 0..e.len() { let (c, k) = e[i]
+        q.ab[c.to_u64() + 1] += 1 }
+    for i in 0..n { q.ab[i + 1] += q.ab[i] }
+    let an: Vec<u32> = q.ab.clone()
+    for i in 0..e.len() { let (c, k) = e[i]
+        let z = c.to_u64()
+        q.liste[an[z].to_u64()] = k
+        an[z] += 1 }
+}
+fn Gitter.zelle(q: Gitter, x: f64, z: f64) -> u64 {
+    let i = floor((x + 13000.0) / q.g)
+    let j = floor((z + 14000.0) / q.g)
+    if i < 0.0 || j < 0.0 || i >= q.w.to_f64() || j >= q.h.to_f64() { return 99999999 }
+    j.to_u64() * q.w + i.to_u64()
+}
+
+pub fn welt_neu(mobil: bool) -> Welt needs { G } {
+    let w = Welt { mobil, z: [], fein: [], fh: [], fi: Vec.filled(16384, 65535u16), f_da: [], kacheln: Vec.filled(728, Kachel {}), raster: [], gruppen: [], wald: [], ufer: [], haeuser: [], stege: [], plaetze: [], seen: [],
+        hg: gitter(50.0, 520, 560), sg: gitter(60.0, 434, 467), sl: [], lin: [], buesche: [], trees: [], arten: [], uid: [], soll: [], da: Vec.filled(16384, false), gras: [], gr: [] }
+    let ufern = if mobil { "#define UFERN 4.\n" } else { "#define UFERN 8.\n" }
+    let grob: str = ufern.clone()
+    grob.push("#define GROB\n")
+    w.p.grob = shader(grob, [LAND_VS], [G_ORT, G_DUNST, G_OBER, G_LICHT, G_UFER, LAND_FS])
+    w.p.fein = shader(ufern, [LAND_VS], [G_ORT, G_DUNST, G_OBER, G_LICHT, G_UFER, LAND_FS])
+    w.p.haus = shader("", [HAUS_VS], [G_ORT, G_HIMMEL, G_DUNST, G_OBER, G_LICHT, HAUS_FS])
+    w.p.baum = shader(if mobil { "#define WEIT\n" } else { "" }, [BAUM_VS], [G_ORT, G_DUNST, G_LICHT, G_BAUMUV, BAUM_FS])
+    w.p.gras = shader("", [GRAS_VS], [G_LICHT, GRAS_FS])
+    w.p.stein = shader("", [STEIN_VS], [G_ORT, G_DUNST, G_LICHT, STEIN_FS])
+    w.p.schilf = shader("", [SCHILF_VS], [G_ORT, G_DUNST, G_LICHT, SCHILF_FS])
+    w.p.s_haus = shader("", [SCHATTEN_VS], [G_TIEFE_FS])
+    w.p.s_baum = shader("#define SONNE\n", [BAUM_VS], [G_BAUMUV, BAUM_S_FS])
+    // welche groben Teile ausgeblendet sind
+    w.feint = G.tex(TEX2, RAND, NAH, NAH, 1)
+    G.tex_speicher(TEX2, w.feint, 1, R8, 128, 128)
+    // umlaufende Textur fuer die Uferluftbilder
+    w.un = if mobil { 4 } else { 8 }
+    w.up = if mobil { 256 } else { 512 }
+    let g = (w.un * w.up).to_u32()
+    w.ufert = G.tex(TEX2, WDH, LINMIP, LIN, if mobil { 4 } else { 16 })
+    G.tex_speicher(TEX2, w.ufert, if mobil { 11 } else { 13 }, SRGBA8, g, g)
+    w.uid = Vec.filled(w.un * w.un * 4, -1.0f32)
+    w.soll = Vec.filled(w.un * w.un, 0u32)
+    w.uferid = G.tex(TEX2, RAND, NAH, NAH, 1)
+    G.tex_daten_f(TEX2, w.uferid, RGBA32F, w.un.to_u32(), w.un.to_u32(), RGBA, w.uid)
+    // zweite Schattenkarte: Baeume und Haeuser
+    w.s_n = if mobil { 1024 } else { 2048 }
+    w.s_r = if mobil { 110.0 } else { 170.0 }
+    let (t, f) = schattenkarte(w.s_n)
+    w.s_tex = t
+    w.s_fbo = f
+    w
+}
+pub fn schattenkarte(n: u32) -> (u32, u32) needs { G } {
+    let t = G.tex(TEX2, RAND, LIN, LIN, 1)
+    G.tex_speicher(TEX2, t, 1, T24, n, n)
+    G.tex_vergleich(TEX2, t)
+    let f = G.fbo()
+    G.fbo_tex(f, TIEFE, TEX2, t, 0)
+    (t, f)
+}
+pub fn Welt.verdrahte(mut w: Welt) needs { G } {
+    for p in [w.p.grob, w.p.fein, w.p.haus, w.p.baum, w.p.gras, w.p.stein, w.p.schilf, w.p.s_haus, w.p.s_baum] { verdrahte(p) }
+    w.p.l_grob = G.ort(w.p.grob, "uO")
+    w.p.l_fein = G.ort(w.p.fein, "uO")
+    w.p.l_haus = G.ort(w.p.haus, "uO")
+    w.p.l_shaus = G.ort(w.p.s_haus, "uO")
+    w.p.l_baum = [G.ort(w.p.baum, "uO"), G.ort(w.p.baum, "uZ")]
+    w.p.l_sbaum = [G.ort(w.p.s_baum, "uO"), G.ort(w.p.s_baum, "uZ")]
+    w.p.l_stein = [G.ort(w.p.stein, "uO"), G.ort(w.p.stein, "uZ")]
+    w.p.l_schilf = [G.ort(w.p.schilf, "uO"), G.ort(w.p.schilf, "uZ")]
+    w.p.l_gras = G.ort(w.p.gras, "uR")
+}
+
+// ---------- Daten
+/// Hoehen: Rot * 256 + Gruen, in 5-cm-Stufen ab -200 m
+pub fn Welt.lies_hoehen(mut w: Welt, d: [u8], b: u64, h: u64) {
+    w.hw = b
+    w.hh = h
+    w.res = 26000.0 / b.to_f64()
+    w.z = Vec.filled(b * h, 0u16)
+    for i in 0..b * h { w.z[i] = d[i * 4].to_u16() * 256 + d[i * 4 + 1].to_u16() }
+}
+/// Uferstreifen im 2-m-Raster: Kacheln zu 129 x 129 Punkten in einem Bild
+pub fn Welt.lies_fein(mut w: Welt, d: [u8], bw: u64, liste: str) {
+    if (try std.json.Value.parse(liste)).ok() is .Some(j) {
+        let sp = ju(j, "spalten", 20)
+        if j.get_view("liste") is .Some(l) { for i in 0..l.len() { if l.at_view(i) is .Some(e) {
+            let (a, b) = paar(e.as_str() ?? "0_0")
+            let ox = i % sp * 129
+            let oy = i / sp * 129
+            for y in 0u64..129 { for x in 0u64..129 { let q = ((oy + y) * bw + ox + x) * 4
+                w.fh.push((d[q].to_i32() * 256 + d[q + 1].to_i32() - 1200).to_i16()) } }
+            w.fi[b * 128 + a] = w.fein.len().to_u16()
+            w.fein.push(Fein { ix: a, iy: b })
+        } } }
+    }
+}
+fn paar(s: str) -> (u64, u64) { let a: u64 = 0
+    let b: u64 = 0
+    let zwei = false
+    for i in 0..s.len() { let c = s.byte(i)
+        if c == 95 { zwei = true } else if c >= 48 && c <= 57 { if zwei { b = b * 10 + (c - 48).to_u64() } else { a = a * 10 + (c - 48).to_u64() } } }
+    (a, b) }

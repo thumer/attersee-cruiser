@@ -1,0 +1,237 @@
+// Dauerklaenge: Wasser, Fahrtwind, Regen, Elektromotor (main.js) sowie Motor, Folgetonhorn und Feuer (gta.js)
+namespace klang
+
+const P_TON: u64 = 0
+const P_WIND: u64 = 1
+const P_REGEN: u64 = 2
+const P_TEMPO: u64 = 3
+const P_GAS: u64 = 4
+const P_GTA: u64 = 5
+const P_MOTOR: u64 = 6
+const P_STEUER: u64 = 7
+const P_LUFT: u64 = 8
+const P_SIRENE: u64 = 9
+const P_SIRENE_FERN: u64 = 10
+const P_SIRENE_SEITE: u64 = 11
+const P_FEUER_FERN: u64 = 12
+const P_SCHWIMMT: u64 = 13
+const P_PAUSE: u64 = 14
+const P_RADIO: u64 = 15
+const P_PRUEF: u64 = 31
+
+/// Spitzen der unbearbeiteten Schleifen, gemessen mit klang/test.html
+const SIRENE_NORM: f32 = 1.223
+const FEUER_NORM: f32 = 0.72
+const MOTOR_NORM: f32 = 0.857
+
+@derive(Copy)
+pub struct Knister { n: u32 = 0, i: u32 = 0, h: f32 = 0.0, f: Biquad = Biquad {} }
+
+pub struct Betten {
+    zeit: f64
+    q: f32
+    // geglaettete Groessen (setTargetAtTime mit .08 s)
+    wasser: f32
+    wind: f32
+    windf: f32
+    regen: f32
+    of: f32
+    og: f32
+    tempo: f32
+    motor: f32
+    sirene: f32
+    feuer: f32
+    bw: Biquad
+    bf: Biquad
+    br: Biquad
+    bo: Biquad
+    bm: Biquad
+    bs: Biquad
+    bg: Biquad
+    ph1: u32
+    ph2: u32
+    phs: u32
+    zuendung: f32
+    zylinder: u32
+    r0: f32
+    r1: f32
+    rp: f32
+    ts: f32
+    hs: f32
+    knister: [Knister; 4]
+}
+
+fn betten_neu(rate: f32, mobil: bool) -> Betten {
+    let w = TAU / rate
+    let b = Betten {
+        zeit: 0.0, q: 0.0, wasser: 0.0, wind: 0.0, windf: 1500.0, regen: 0.0, of: 440.0, og: 0.0, tempo: 1.0, motor: 0.0, sirene: 0.0, feuer: 0.0
+        bw: Biquad {}, bf: Biquad {}, br: Biquad {}, bo: Biquad {}, bm: Biquad {}, bs: Biquad {}, bg: Biquad {}
+        ph1: 0, ph2: 0, phs: 0, zuendung: 0.0, zylinder: 0, r0: 0.0, r1: 0.0, rp: 0.0, ts: 0.0, hs: 0.0
+        knister: [Knister {}, Knister {}, Knister {}, Knister {}]
+    }
+    tief(mut b.bw, 520.0 * w, dbq(0.5))
+    hoch(mut b.br, 3800.0 * w, dbq(0.3))
+    tief(mut b.bo, (if mobil { 3000.0 } else { 1400.0 }) * w, dbq(1.0))
+    tief(mut b.bm, 1500.0 * w, dbq(1.0))
+    tief(mut b.bs, 1900.0 * w, 0.8)
+    bandp(mut b.bg, 420.0 * w, 0.5)
+    b
+}
+
+/// Ein Bild (128 Werte). `m` geht mittig hinaus, `s` ist das Folgetonhorn und bekommt eine Seite
+fn betten_bild(mut b: Betten, p: Vec<f32>, tab: Tabellen, rate: f32, mobil: bool, mut z: u32, mut puffer: [f32], mut m: [f32], mut s: [f32]) {
+    let n: f32 = 128.0
+    let dt = 1.0 / rate
+    let zug = 1.0 - std.f32.exp(- n * dt / 0.08)
+    let an: f32 = if p[P_TON] > 0.5 { 1.0 } else { 0.0 }
+    let gta = p[P_GTA] > 0.5
+    let still = p[P_PAUSE] > 0.5
+    // Grenzen halten auch bei unsinnigen Eingaben die Rechenzeit klein
+    let v = std.f32.min(80.0, std.f32.abs(p[P_TEMPO]))
+    let gas = std.f32.min(1.5, std.f32.abs(p[P_GAS]))
+    let wetter = klemm(p[P_WIND], 0.0, 4.0)
+    let roh = p[P_PRUEF].to_u32() & 8 != 0
+    b.zeit += (n * dt).to_f64()
+    // Ziele wie in ton() und motorton()
+    let z_wasser: f32 = if p[P_PRUEF].to_u32() & 16 != 0 { 0.0 } else { an * (0.05 + wetter * 0.09 + 0.03 * std.f64.sin(b.zeit * 1.3).to_f32()) }
+    let z_wind = an * std.f32.smoothstep(0.8, 9.0, v) * 0.5
+    let z_regen = an * klemm(p[P_REGEN], 0.0, 4.0) * 0.5
+    let z_of = 60.0 + gas * 210.0 + v * 16.0
+    let z_og: f32 = if gta { 0.0 } else { an * gas * (if mobil { 0.07 } else { 0.035 }) }
+    let art = p[P_MOTOR].to_u32()
+    let el = art == 0
+    let z_tempo: f32 = if art == 3 {
+        0.35 + gas * 0.35
+    } else {
+        (if el { 2.6 } else if art == 1 { 1.5 } else { 0.85 }) + v * (if el { 0.07 } else { 0.045 }) + gas * 0.35 + (if p[P_LUFT] > 0.0 { 0.8 } else { 0.0 })
+    }
+    let laut = gta && !still && an > 0.0
+    let z_motor: f32 = if laut && p[P_STEUER] > 0.5 { (if el { 0.035 } else { 0.1 }) + gas * (if el { 0.06 } else { 0.2 }) } else { 0.0 }
+    let sf = std.f32.max(0.0, p[P_SIRENE_FERN])
+    let z_sirene: f32 = if laut && p[P_SIRENE] > 0.5 && sf < 400.0 { 0.3 / (1.0 + sf / 30.0) } else { 0.0 }
+    let ff = std.f32.max(0.0, p[P_FEUER_FERN])
+    let z_feuer: f32 = if laut && ff < 200.0 { 0.55 / (1.0 + ff / 9.0) } else { 0.0 }
+
+    // ---------- Wasser, Wind, Regen teilen sich dasselbe Rauschen
+    let w0 = b.wasser
+    let f0 = b.wind
+    let r0 = b.regen
+    b.wasser += (z_wasser - w0) * zug
+    b.wind += (z_wind - f0) * zug
+    b.regen += (z_regen - r0) * zug
+    b.windf += (700.0 + v * 110.0 - b.windf) * zug
+    bandp(mut b.bf, TAU * b.windf * dt, 0.4)
+    let (bw, bf, br) = (b.bw, b.bf, b.br)
+    let q = b.q
+    let k: f32 = 0.0
+    for x in mut m {
+        q = q * 0.97 + rauschen(mut z) * 0.03
+        let d = q * 6.0
+        x += filt(mut bw, d) * (w0 + (b.wasser - w0) * k) + filt(mut bf, d) * (f0 + (b.wind - f0) * k) + filt(mut br, d) * (r0 + (b.regen - r0) * k)
+        k += 0.007_812_5
+    }
+    b.q = q
+    b.bw = bw
+    b.bf = bf
+    b.br = br
+
+    // ---------- Elektromotor im ruhigen Modus: Dreieck und Sinus
+    let of0 = b.of
+    let og0 = b.og
+    b.of += (z_of - of0) * zug
+    b.og += (z_og - og0) * zug
+    if og0 > 1.0e-5 || b.og > 1.0e-5 {
+        for x in mut puffer { x = 0.0 }
+        let f2: f32 = if mobil { 5.02 } else { 3.02 }
+        for j in 0..8 {
+            let a = (of0 + (b.of - of0) * j.to_f32() * 0.125) * dt
+            let e = (of0 + (b.of - of0) * (j + 1).to_f32() * 0.125) * dt
+            schwinge(tab, DREIECK, mut b.ph1, a, e, 1.0, 1.0, mut puffer[j * TAKT..j * TAKT + TAKT])
+            schwinge(tab, SINUS, mut b.ph2, a * f2, e * f2, 1.0, 1.0, mut puffer[j * TAKT..j * TAKT + TAKT])
+        }
+        filtre(mut b.bo, mut puffer)
+        for i in 0..m.len() { m[i] += puffer[i] * (og0 + (b.og - og0) * i.to_f32() * 0.007_812_5) }
+    }
+
+    // ---------- Verbrenner (und Elektro in schnell): vier ungleiche Zuendungen, 36 je Sekunde bei Tempo 1
+    let t0 = b.tempo
+    let m0 = b.motor
+    b.tempo += (z_tempo - t0) * zug
+    b.motor += (z_motor - m0) * zug
+    if m0 > 1.0e-5 || b.motor > 1.0e-5 {
+        let bm = b.bm
+        let u = b.zuendung
+        let st: [f32; 4] = [1.0, 1.28, 0.85, 1.18]
+        for i in 0..m.len() {
+            let te = t0 + (b.tempo - t0) * i.to_f32() * 0.007_812_5
+            u += te * 36.0 * dt
+            if u >= 1.0 {
+                u -= 1.0
+                b.zylinder = (b.zylinder + 1) & 3
+            }
+            b.rp += te
+            while b.rp >= 1.0 {
+                b.rp -= 1.0
+                b.r0 = b.r1
+                b.r1 = rauschen(mut z)
+            }
+            let x = std.f32.exp(-7.0 * u) * st[b.zylinder.to_u64()] * std.f32.sin(u * TAU * 2.2) + 0.1 * (b.r0 + (b.r1 - b.r0) * b.rp) * std.f32.exp(-9.0 * u)
+            m[i] += filt(mut bm, std.f32.tanh(x * 2.4) * MOTOR_NORM) * (m0 + (b.motor - m0) * i.to_f32() * 0.007_812_5)
+        }
+        b.zuendung = u
+        ruhe(mut bm)
+        b.bm = bm
+    }
+
+    // ---------- Folgetonhorn: 435 und 580 Hz im Wechsel
+    let s0 = b.sirene
+    b.sirene += (z_sirene - s0) * zug
+    if s0 > 1.0e-5 || b.sirene > 1.0e-5 {
+        for x in mut puffer { x = 0.0 }
+        for j in 0..8 {
+            b.ts += TAKTF * dt
+            if b.ts >= 1.5 { b.ts -= 1.5 }
+            let t = if b.ts >= 0.75 { b.ts - 0.75 } else { b.ts }
+            let f: f32 = if b.ts >= 0.75 { 580.0 } else { 435.0 }
+            let h = 0.5 * std.f32.min(1.0, t * 50.0) * std.f32.exp(-0.066_666_7 * t) * std.f32.min(1.0, (0.75 - t) * 100.0)
+            if t < TAKTF * dt { b.phs = 0 }
+            schwinge(tab, SAEGE, mut b.phs, f * dt, f * dt, b.hs, h, mut puffer[j * TAKT..j * TAKT + TAKT])
+            b.hs = h
+        }
+        filtre(mut b.bs, mut puffer)
+        let g: f32 = if roh { 1.0 } else { SIRENE_NORM }
+        for i in 0..s.len() { s[i] = puffer[i] * g * (s0 + (b.sirene - s0) * i.to_f32() * 0.007_812_5) }
+    } else {
+        for x in mut s { x = 0.0 }
+    }
+
+    // ---------- Feuer: Rauschen mit gut 43 Knistern je Sekunde
+    let e0 = b.feuer
+    b.feuer += (z_feuer - e0) * zug
+    if e0 > 1.0e-5 || b.feuer > 1.0e-5 {
+        let bg = b.bg
+        for x in mut puffer { x = filt(mut bg, rauschen(mut z)) * 0.9 }
+        b.bg = bg
+        if zufall(mut z) < 43.33 * n * dt {
+            let frei: u64 = 0
+            for i in 0u64..4 { if b.knister[i].n == 0 { frei = i } }
+            let kn = Knister { n: takte(0.02, dt), h: 0.5 + zufall(mut z) * 1.6 }
+            bandp(mut kn.f, std.f32.min(2.827, TAU * (900.0 + zufall(mut z) * 4000.0) * dt), 2.0)
+            b.knister[frei] = kn
+        }
+        let ab = std.f32.exp(-260.0 * dt)
+        for i in 0u64..4 {
+            if b.knister[i].n == 0 { continue }
+            let kn = b.knister[i]
+            for x in mut puffer {
+                x += filt(mut kn.f, rauschen(mut z)) * kn.h
+                kn.h *= ab
+            }
+            kn.i += 8
+            if kn.i >= kn.n { kn.n = 0 }
+            b.knister[i] = kn
+        }
+        let g: f32 = if roh { 1.0 } else { FEUER_NORM }
+        for i in 0..m.len() { m[i] += puffer[i] * g * (e0 + (b.feuer - e0) * i.to_f32() * 0.007_812_5) }
+    }
+}

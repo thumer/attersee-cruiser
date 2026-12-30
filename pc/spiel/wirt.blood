@@ -1,0 +1,167 @@
+// Verbindung zum Browser: WebGL 2, Laden, Oberflaeche (DOM), kleine Zeichenflaechen, Ton. Gegenstueck: app/wirt.js
+namespace cruiser
+
+/// WebGL 2. Namen von Programmen, Puffern, Texturen sind Nummern, 0 = keins.
+pub extern service G {
+    fn prog(vs: [u8], fs: [u8]) -> u32 = "js_prog"
+    fn ort(p: u32, name: [u8]) -> i32 = "js_ort"
+    fn block(p: u32, name: [u8], platz: u32) -> () = "js_block"
+    fn einheit(p: u32, name: [u8], e: u32) -> () = "js_einheit"
+    fn nutze(p: u32) -> () = "js_nutze"
+    fn i1(l: i32, x: i32) -> () = "js_i1"
+    fn f1(l: i32, x: f64) -> () = "js_f1"
+    fn f2(l: i32, x: f64, y: f64) -> () = "js_f2"
+    fn f3(l: i32, x: f64, y: f64, z: f64) -> () = "js_f3"
+    fn f4(l: i32, x: f64, y: f64, z: f64, w: f64) -> () = "js_f4"
+    fn fv(l: i32, n: u32, d: [f32]) -> () = "js_fv"
+    fn m4(l: i32, d: [f32]) -> () = "js_m4"
+    fn puffer(ziel: u32, d: [u8], art: u32) -> u32 = "js_puffer"
+    fn puffer_f(ziel: u32, d: [f32], art: u32) -> u32 = "js_puffer_f"
+    fn puffer_u(ziel: u32, d: [u32], art: u32) -> u32 = "js_puffer_u"
+    fn puffer_leer(ziel: u32, n: u32, art: u32) -> u32 = "js_puffer_leer"
+    fn puffer_teil(ziel: u32, b: u32, ab: u32, d: [u8]) -> () = "js_puffer_teil"
+    fn puffer_teil_f(ziel: u32, b: u32, ab: u32, d: [f32]) -> () = "js_puffer_teil_f"
+    fn puffer_teil_u(ziel: u32, b: u32, ab: u32, d: [u32]) -> () = "js_puffer_teil_u"
+    fn puffer_weg(b: u32) -> () = "js_puffer_weg"
+    fn ubo(platz: u32, b: u32) -> () = "js_ubo"
+    fn vao() -> u32 = "js_vao"
+    fn vao_an(v: u32) -> () = "js_vao_an"
+    fn vao_weg(v: u32) -> () = "js_vao_weg"
+    /// Attribut am offenen VAO; ganz = 1: Ganzzahl, norm = 1: auf 0..1 bzw. -1..1
+    fn attr(platz: u32, b: u32, n: u32, typ: u32, norm: u32, ganz: u32, schritt: u32, ab: u32, teiler: u32) -> () = "js_attr"
+    fn index(b: u32) -> () = "js_index"
+    fn tex(ziel: u32, wrap: u32, klein: u32, gross: u32, aniso: u32) -> u32 = "js_tex"
+    fn tex_an(e: u32, ziel: u32, t: u32) -> () = "js_tex_an"
+    fn tex_bild(ziel: u32, t: u32, bild: u32, innen: u32) -> () = "js_tex_bild"
+    fn tex_bild_teil(ziel: u32, t: u32, bild: u32, x: u32, y: u32) -> () = "js_tex_bild_teil"
+    fn tex_daten(ziel: u32, t: u32, innen: u32, w: u32, h: u32, d: u32, fmt: u32, typ: u32, daten: [u8]) -> () = "js_tex_daten"
+    fn tex_speicher(ziel: u32, t: u32, stufen: u32, innen: u32, w: u32, h: u32) -> () = "js_tex_speicher"
+    fn tex_teil(ziel: u32, t: u32, x: u32, y: u32, w: u32, h: u32, fmt: u32, typ: u32, daten: [u8]) -> () = "js_tex_teil"
+    fn tex_daten_f(ziel: u32, t: u32, innen: u32, w: u32, h: u32, fmt: u32, daten: [f32]) -> () = "js_tex_daten_f"
+    fn tex_teil_f(ziel: u32, t: u32, x: u32, y: u32, w: u32, h: u32, fmt: u32, daten: [f32]) -> () = "js_tex_teil_f"
+    fn tex_mips(ziel: u32, t: u32) -> () = "js_tex_mips"
+    fn tex_vergleich(ziel: u32, t: u32) -> () = "js_tex_vergleich"
+    fn tex_weg(t: u32) -> () = "js_tex_weg"
+    fn rb(proben: u32, innen: u32, w: u32, h: u32) -> u32 = "js_rb"
+    fn rb_weg(r: u32) -> () = "js_rb_weg"
+    fn fbo() -> u32 = "js_fbo"
+    fn fbo_weg(f: u32) -> () = "js_fbo_weg"
+    fn fbo_an(f: u32) -> () = "js_fbo_an"
+    fn fbo_tex(f: u32, punkt: u32, ziel: u32, t: u32, stufe: u32) -> () = "js_fbo_tex"
+    fn fbo_rb(f: u32, punkt: u32, r: u32) -> () = "js_fbo_rb"
+    fn fbo_ok(f: u32) -> u32 = "js_fbo_ok"
+    fn blit(von: u32, nach: u32, w: u32, h: u32, was: u32) -> () = "js_blit"
+    /// Inhalt wird nicht mehr gebraucht (hilft Kachel-Grafikkarten am Handy)
+    fn wegwerfen(f: u32, was: u32) -> () = "js_wegwerfen"
+    fn sicht(x: i32, y: i32, w: u32, h: u32) -> () = "js_sicht"
+    fn farbe(r: f64, g: f64, b: f64, a: f64) -> () = "js_farbe"
+    fn leere(was: u32) -> () = "js_leere"
+    fn an(was: u32) -> () = "js_an"
+    fn aus(was: u32) -> () = "js_aus"
+    fn tiefe(schreiben: u32) -> () = "js_tiefe"
+    fn tiefenfunk(f: u32) -> () = "js_tiefenfunk"
+    fn misch(s: u32, d: u32) -> () = "js_misch"
+    fn farbmaske(an: u32) -> () = "js_farbmaske"
+    fn versatz(f: f64, e: f64) -> () = "js_versatz"
+    fn elemente(art: u32, n: u32, typ: u32, ab: u32) -> () = "js_elemente"
+    fn elemente_n(art: u32, n: u32, typ: u32, ab: u32, stueck: u32) -> () = "js_elemente_n"
+    fn felder(art: u32, ab: u32, n: u32) -> () = "js_felder"
+    /// ohne Eckpunktliste, je Stueck n Ecken
+    fn elemente_n0(art: u32, n: u32, stueck: u32) -> () = "js_felder_n"
+    fn wert(par: u32) -> i32 = "js_wert"
+    fn zusatz(name: [u8]) -> u32 = "js_zusatz"
+}
+
+/// Laden, Oberflaeche, Speicher
+pub extern service W {
+    fn sag(t: [u8]) -> () = "js_sag"
+    fn zeit() -> f64 = "js_zeit"
+    fn zufall() -> f64 = "js_zufall"
+    /// kommt als e_daten(nr, bytes) zurueck, bei Fehler als e_fehlt(nr)
+    fn lade(url: [u8], nr: u32) -> () = "js_lade"
+    /// kommt als e_bild(nr, bild, w, h) zurueck. kippen = 1: erste Zeile unten; kante > 0: auf diese Kantenlaenge verkleinern
+    fn lade_bild(url: [u8], nr: u32, kippen: u32, kante: u32) -> () = "js_lade_bild"
+    /// Bild aus Bytes im Speicher (GLB)
+    fn bild_aus(d: [u8], nr: u32) -> () = "js_bild_aus"
+    /// Pixel eines Bilds als RGBA, kommen gleich danach als e_daten(nr, bytes); das Bild ist dann verbraucht
+    fn pixel(bild: u32, nr: u32) -> () = "js_pixel"
+    fn bild_weg(bild: u32) -> () = "js_bild_weg"
+    fn text(id: [u8], t: [u8]) -> () = "js_text"
+    fn html(id: [u8], t: [u8]) -> () = "js_html"
+    fn klasse(id: [u8], k: [u8], an: u32) -> () = "js_klasse"
+    fn stil(id: [u8], k: [u8], w: [u8]) -> () = "js_stil"
+    fn attr(id: [u8], k: [u8], w: [u8]) -> () = "js_dattr"
+    fn versteckt(id: [u8], v: u32) -> () = "js_versteckt"
+    fn wert(id: [u8], w: f64) -> () = "js_dwert"
+    fn merke(k: [u8], t: [u8]) -> () = "js_merke"
+    fn tu(was: [u8], x: f64) -> () = "js_tu"
+}
+
+/// Zeichenflaechen (Karte, Beschriftungen)
+pub extern service Z {
+    fn flaeche(id: [u8], w: u32, h: u32) -> u32 = "js_z_flaeche"
+    fn leer(c: u32) -> () = "js_z_leer"
+    fn fuell(c: u32, farbe: [u8]) -> () = "js_z_fuell"
+    fn strich(c: u32, farbe: [u8], b: f64) -> () = "js_z_strich"
+    fn neu(c: u32) -> () = "js_z_neu"
+    fn zu(c: u32, x: f64, y: f64) -> () = "js_z_zu"
+    fn nach(c: u32, x: f64, y: f64) -> () = "js_z_nach"
+    fn ring(c: u32, x: f64, y: f64, r: f64) -> () = "js_z_ring"
+    fn ende(c: u32) -> () = "js_z_ende"
+    fn male(c: u32, was: u32) -> () = "js_z_male"
+    fn eck(c: u32, x: f64, y: f64, w: f64, h: f64) -> () = "js_z_eck"
+    fn schrift(c: u32, f: [u8], mitte: u32) -> () = "js_z_schrift"
+    fn text(c: u32, t: [u8], x: f64, y: f64) -> () = "js_z_text"
+    fn lage(c: u32, x: f64, y: f64, w: f64) -> () = "js_z_lage"
+    fn bild(c: u32, von: u32) -> () = "js_z_bild"
+    fn tex(c: u32, t: u32) -> () = "js_z_tex"
+}
+
+/// Ton: laeuft in einem eigenen WASM-Modul im Ton-Faden (klang/)
+pub extern service Ton {
+    fn start() -> () = "js_ton_start"
+    fn wach(an: u32) -> () = "js_ton_wach"
+    fn spiele(art: u32, g: f64, p: f64) -> () = "js_ton_spiele"
+    fn werte(w: [f32]) -> () = "js_ton_werte"
+    fn radio(s: u32) -> () = "js_ton_radio"
+}
+
+pub const TEX2: u32 = 0x0DE1
+pub const TEX2A: u32 = 0x8C1A
+pub const TEXW: u32 = 0x8513
+pub const WX: u32 = 0x8515
+pub const WDH: u32 = 0x2901
+pub const PUF: u32 = 0x8892
+pub const IDX: u32 = 0x8893
+pub const UBO: u32 = 0x8A11
+pub const FEST: u32 = 0x88E4
+pub const LEB: u32 = 0x88E8
+pub const RGBA: u32 = 0x1908
+pub const ROT: u32 = 0x1903
+pub const RGBA8: u32 = 0x8058
+pub const SRGBA8: u32 = 0x8C43
+pub const RGBA16F: u32 = 0x881A
+pub const RGBA32F: u32 = 0x8814
+pub const R8: u32 = 0x8229
+pub const T32F: u32 = 0x8CAC
+pub const T24: u32 = 0x81A6
+pub const U8: u32 = 0x1401
+pub const I16: u32 = 0x1402
+pub const U16: u32 = 0x1403
+pub const U32: u32 = 0x1405
+pub const F32: u32 = 0x1406
+pub const F16: u32 = 0x140B
+pub const NAH: u32 = 0x2600
+pub const LIN: u32 = 0x2601
+pub const LINMIP: u32 = 0x2703
+pub const RAND: u32 = 0x812F
+pub const FARBE0: u32 = 0x8CE0
+pub const TIEFE: u32 = 0x8D00
+pub const DREI: u32 = 4
+pub const TTEST: u32 = 0x0B71
+pub const MISCH: u32 = 0x0BE2
+pub const SEITE: u32 = 0x0B44
+pub const VERSATZ: u32 = 0x8037
+pub const ALPHAAB: u32 = 0x809E
+pub const B_FARBE: u32 = 0x4000
+pub const B_TIEFE: u32 = 0x0100

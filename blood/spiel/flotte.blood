@@ -1,0 +1,523 @@
+// Andere Boote (festgemacht und fahrend), die Sail-in-Bar, der Badeplatz und Schloss Litzlberg: Daten, Platzierung, Zeichnen
+namespace cruiser
+
+pub const BAR_X: f64 = -4094.0
+pub const BAR_Z: f64 = -2605.5
+pub const BAR_TH: f64 = 0.55
+pub const BAD_X: f64 = -2806.7
+pub const BAD_Z: f64 = 3373.7
+pub const NIX: u64 = 99999999
+const NSPUR: u64 = 40
+
+@derive(Copy)
+pub struct Mensch { da: bool = false, hemd: f64 = 0.0, haar: f64 = 0.0, hose: f64 = 0.0, g: f64 = 1.0 }
+/// ein Boot am See
+@derive(Copy)
+pub struct Fb { typ: u64 = 1, x: f64 = 0.0, z: f64 = 0.0, th: f64 = 0.0, v: f64 = 0.0, r: f64 = 0.0, p: f64 = 0.0, g: f64 = 0.0, rumpf: f64 = -2.0, plane: f64 = -2.0,
+    fahrt: bool = false, tief: f64 = 0.0, v0: f64 = 0.0, segel: bool = false, spur: bool = false, boje: bool = false, bx: f64 = 0.0, bz: f64 = 0.0, ox: f64 = 0.0, oz: f64 = 0.0,
+    fahrer: Mensch = Mensch {}, gast: Mensch = Mensch {}, ruderer: Mensch = Mensch {}, l0: Mensch = Mensch {}, l1: Mensch = Mensch {}, n: f64 = 0.0,
+    hp: f64 = 1.0, russ: f64 = 0.0, beule: [f64; 4] = [0.0; 4], brand: f64 = 0.0, sinkt: f64 = 0.0, hy: f64 = 0.0, vy: f64 = 0.0, nick: f64 = -99.0, wippe: f64 = 0.0, px: f64 = 0.0, pz: f64 = 0.0, pr: f64 = 0.0, weg: bool = false, letzt: f64 = -9.0,
+    // GTA-Modus
+    ki: bool = false, leihe: bool = false, rolle: u64 = 0, aktiv: bool = false, leer: bool = false, gesucht: bool = false, tempo: f64 = 0.7, mut_: f64 = 4.0, wurf_t: f64 = 0.0, ziel_t: f64 = 0.0, ziel: f64 = -99.0, pause_t: f64 = 0.0, panik: f64 = 0.0,
+    sicht: f64 = 0.0, aus: f64 = 0.0, stumm_t: f64 = 0.0, rum_t: f64 = 0.0, letzt_ich: f64 = -99.0, takt: u64 = 0, knapp_t: f64 = 0.0, wieder: f64 = 1e9, gebissen: f64 = 0.0 }
+/// Mensch im Wasser (oder im Flug dorthin)
+@derive(Copy)
+pub struct Schwimmer { m: Mensch, x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64, w: f64 = 0.0, dw: f64 = 0.0, th: f64 = 0.0, t: f64 = 0.0, L: f64 = 26.0, p: f64 = 0.0, nass: bool = false, nr: u64 = 0 }
+@derive(Copy)
+struct Gast { steht: bool, x: f64, y: f64, z: f64, th: f64, m: Mensch }
+/// Satz gleicher Modelle, wird mit einem Aufruf gezeichnet; farbe: 1 Rumpf/Hemd, 2 Plane/Haar, 4 Hose je Stueck
+struct Satz { name: str, vao: u32, ab: u32, n: u32, farbe: u64 = 0, inst: Vec<f32>, start: u32 = 0 }
+struct Spurlinie { b: u64, d: Vec<f64> }
+
+const SPUR_VS: str = r#"
+layout(location = 0) in vec3 aP; layout(location = 1) in vec2 aU; out vec2 vU; out vec3 vR; void main(){ vU = aU; vR = aP+kVers.xyz; gl_Position = REL(vR); }
+"#
+const SPUR_FS: str = r#"
+uniform sampler2D uGischtT; in vec2 vU; in vec3 vR; void main(){ float a = abs(vU.x*2.-1.), rand = smoothstep(.55, .88, a)*smoothstep(1., .90, a), mitte = smoothstep(.45, .0, a); float d = (rand*.85+mitte*.95*(1.-vU.y*.5))*pow(1.-vU.y, 1.3)*smoothstep(0., .02, vU.y+.01); float t = texture2D(uGischtT, vP.xz*.17).r*.6+texture2D(uGischtT, vP.zx*.41).r*.4; float s = smoothstep(.62-d*.75, 1.02-d*.75, t); vec3 c = uSonnenfarbe*.24+uHorizont*.42; gl_FragColor = vec4(dunstR(c, vR), s*.85); }
+"#
+const STRASSE_FS: str = r#"
+uniform sampler2D uRausch; in vec2 vU; in vec3 vR; void main(){ vec3 a = vec3(.062, .064, .069)*(.75+.5*texture2D(uRausch, vP.xz*2.7).a); float w = fwidth(vU.x)+.004; float m = smoothstep(.012+w, .012, abs(vU.x-.5))*step(fract(vU.y/9.), .5)+smoothstep(.010+w, .010, abs(vU.x-.05))+smoothstep(.010+w, .010, abs(vU.x-.95)); a = mix(a, vec3(.62), min(m, 1.)*.85); gl_FragColor = vec4(dunstR(beleuchte(a, vec3(0., 1., 0.), 1., vR), vR), 1.); }
+"#
+const NAH_: u64 = 0
+const FERN_: u64 = 1
+
+pub struct Flotte { mobil: bool, liste: Vec<Fb>, leute: Vec<Schwimmer>, leute_nr: u64 = 0, saetze: Vec<Satz>, nah: [u64; 37] = [NIX; 37], fern: [u64; 37] = [NIX; 37], gs: [u64; 6] = [NIX; 6], paddel: u64 = NIX, segel: u64 = NIX, persenning: u64 = NIX, insel: u64 = NIX, bar: u64 = NIX, bad: u64 = NIX, boje: u64 = NIX, schloss: u64 = NIX, schloss_f: u64 = NIX, molotow: u64 = NIX, kiste: u64 = NIX, rampe: u64 = NIX,
+    rnd: Zufall = Zufall { s: 91 }, bojen: Vec<(f64, f64)>, inseln: Vec<[f64; 3]>, gaeste: Vec<Gast>, spuren: Vec<Spurlinie>, nah_g: f64 = 26.0, nah_b: f64 = 170.0, da: bool = false,
+    R: V3 = V3 {}, C: V3 = V3 {}, inst: Vec<f32>, tex: u32 = 0, texh: u32 = 1024, p: u32 = 0, ps: u32 = 0, l: i32 = 0, ls: i32 = 0,
+    p_spur: u32 = 0, sp_vao: u32 = 0, sp_vb: u32 = 0, sp_ib: u32 = 0, sp_max: u64 = 0, sp_d: Vec<f32>, sp_n: u32 = 0, p_str: u32 = 0, str_vao: u32 = 0, str_n: u32 = 0, str_l: V3 = V3 {}, str_da: bool = false }
+
+pub fn flotte_neu(mobil: bool) -> Flotte needs { G } {
+    let f = Flotte { mobil, liste: [], leute: [], saetze: [], bojen: [], inseln: [], gaeste: [], spuren: [], inst: [], sp_d: [] }
+    f.nah_g = if mobil { 9.0 } else { 26.0 }
+    f.nah_b = if mobil { 70.0 } else { 170.0 }
+    f.p = shader("#define FLOTTE\n", [G_STOFFE, G_MODELL_VS], [G_DUNST, G_OBER, G_LICHT, G_PBR, G_ORT, G_MODELL_FS])
+    f.ps = shader("#define FLOTTE\n", [G_STOFFE, G_MODELL_VS], [G_TIEFE_FS])
+    f.p_spur = shader("", [SPUR_VS], [G_ORT, G_DUNST, SPUR_FS])
+    f.p_str = shader("", [SPUR_VS], [G_ORT, G_DUNST, G_LICHT, STRASSE_FS])
+    f.tex = G.tex(TEX2, RAND, NAH, NAH, 1)
+    G.tex_speicher(TEX2, f.tex, 1, RGBA32F, 5, f.texh)
+    f
+}
+pub fn Flotte.verdrahte(mut f: Flotte) needs { G } {
+    for p in [f.p, f.ps, f.p_spur, f.p_str] { verdrahte(p) }
+    f.l = G.ort(f.p, "uAb")
+    f.ls = G.ort(f.ps, "uAb")
+}
+pub fn Flotte.satz(f: Flotte, name: str) -> u64 { for i in 0..f.saetze.len() { if f.saetze[i].name == name { return i } }
+    NIX }
+/// Modellpaket einlesen: jeder Knoten mit Netz wird ein Satz. art: 0 Orte, 1 Boote (Rumpf und Plane bunt)
+pub fn Flotte.lies(mut f: Flotte, d: [u8], art: u64, mut st: Stoffe) needs { G } {
+    let g = Geo { v: [], i: [], breite: 5 }
+    if (try glb_lies(d, 2, f.mobil, mut st, mut g)).ok() is .Some(m) {
+        let np = netzpuffer(g)
+        for k in m.knoten { if k.netz == 9999 { continue }
+            let ab = m.netze[k.netz].ab
+            f.dazu_satz(k.name, np.vao, ab[0], ab[4] - ab[0], if art == 1 { 3 } else { farben_orte(k.name) }) }
+    }
+}
+fn farben_orte(n: str) -> u64 {
+    if n.starts_with("gast_") { 7 } else if n == "motorboot" || n == "segelboot" { 1 } else if n == "planenboot" { 3 } else if n == "segelpersenning" { 2 }
+    else if n.ends_with("_f") && n != "schloss_f" { 3 } else { 0 }
+}
+pub fn Flotte.dazu_satz(mut f: Flotte, name: str, vao: u32, ab: u32, n: u32, farbe: u64) {
+    let k = f.saetze.len()
+    f.saetze.push(Satz { name: name.clone(), vao, ab, n, farbe, inst: [] })
+    let fern = name.ends_with("_f")
+    let kurz = if fern { name[0..name.len() - 2].clone() } else { name.clone() }
+    let t = typ_nr(kurz)
+    if t != 9999 { if fern { f.fern[t] = k } else { f.nah[t] = k } }
+    let g: [str; 6] = ["gast_sitzt", "gast_sitzt_f", "gast_steht", "gast_steht_f", "gast_boot", "gast_boot_f"]
+    for i in 0u64..6 { if g[i] == name { f.gs[i] = k } }
+    if name == "paddel" { f.paddel = k } else if name == "segel" { f.segel = k } else if name == "segelpersenning" { f.persenning = k } else if name == "badeinsel" { f.insel = k } else if name == "bar" { f.bar = k } else if name == "badeplatz" { f.bad = k }
+    else if name == "boje" { f.boje = k } else if name == "schloss" { f.schloss = k } else if name == "schloss_f" { f.schloss_f = k } else if name == "molotow" { f.molotow = k; f.saetze[k].farbe = 0 } else if name == "kiste" { f.kiste = k; f.saetze[k].farbe = 0 } else if name == "rampe" { f.rampe = k; f.saetze[k].farbe = 0 }
+}
+/// ein Stueck fuer dieses Bild; M in Weltkoordinaten, Farben als 0xRRGGBB
+pub fn Flotte.dazu(mut f: Flotte, k: u64, M: M4, a: f64, b: f64, c: f64, be: [f64; 4], russ: f64) {
+    if k >= f.saetze.len() { return }
+    let fa = f.saetze[k].farbe
+    let R = f.R
+    let w: [f64; 20] = [M.m[0], M.m[4], M.m[8], M.m[12] - R.x, M.m[1], M.m[5], M.m[9], M.m[13] - R.y, M.m[2], M.m[6], M.m[10], M.m[14] - R.z,
+        be[0], be[1], be[2], be[3], if fa & 1 != 0 { a } else { -1.0 }, if fa & 2 != 0 { b } else { -1.0 }, if fa & 4 != 0 { c } else { -1.0 }, russ]
+    for x in w { f.saetze[k].inst.push(x.to_f32()) }
+}
+pub fn Flotte.dazu1(mut f: Flotte, k: u64, M: M4) { f.dazu(k, M, -1.0, -1.0, -1.0, [0.0; 4], 0.0) }
+pub fn Flotte.boot_dazu(mut f: Flotte, k: u64, M: M4, b: Fb) { f.dazu(k, M, b.rumpf, b.plane, -1.0, b.beule, b.russ) }
+/// Mensch auf einem Boot oder Steg; art: 0 sitzt, 2 steht, 4 sitzt im Boot
+pub fn Flotte.auf(mut f: Flotte, M: M4, art: u64, x: f64, y: f64, z: f64, th: f64, m: Mensch) {
+    let g = m.g * 1.02
+    let N = M.mal(m4trs(v3(x, y, z), qy(th + PI / 2.0), v3(g, g, g)))
+    let fern = hypot(N.m[12] - f.C.x, N.m[14] - f.C.z) > f.nah_g
+    f.dazu(f.gs[if fern { art + 1 } else { art }], N, m.hemd, m.haar, m.hose, [0.0; 4], 0.0)
+}
+pub fn Flotte.leere(mut f: Flotte, R: V3, C: V3) { f.R = R
+    f.C = C
+    for s in mut f.saetze { s.inst.truncate(0) } }
+/// Instanzen dieses Bilds hochladen
+pub fn Flotte.lade(mut f: Flotte) needs { G } {
+    f.inst.truncate(0)
+    let max_ = f.texh.to_u64() * 20
+    for s in mut f.saetze { s.start = (f.inst.len() / 20).to_u32()
+        for x in s.inst { if f.inst.len() < max_ { f.inst.push(x) } }
+        // Ueberlauf: lieber weglassen als falsch lesen
+        if f.inst.len() >= max_ { s.inst.truncate((f.inst.len() / 20 - s.start.to_u64()) * 20) } }
+    if f.inst.len() > 0 { G.tex_teil_f(TEX2, f.tex, 0, 0, 5, (f.inst.len() / 20).to_u32(), RGBA, f.inst) }
+}
+/// schatten: nur Tiefe. Der Szenenblock muss mit dem Versatz zu R geladen sein
+pub fn Flotte.zeichne(f: Flotte, schatten: bool) needs { G } {
+    G.nutze(if schatten { f.ps } else { f.p })
+    G.tex_an(7, TEX2, f.tex)
+    for s in f.saetze { let n = (s.inst.len() / 20).to_u32()
+        if n == 0 || (schatten && s.name == "boje") { continue }
+        G.i1(if schatten { f.ls } else { f.l }, s.start.to_i32())
+        G.vao_an(s.vao)
+        G.elemente_n(DREI, s.n, U32, s.ab * 4, n) }
+}
+
+// ---------- Platzierung (gleiche Zufallsfolge wie im Original, daher gleiche Haefen)
+fn Zufall.farbe(mut r: Zufall, a: [f64]) -> f64 { a[r.wahl(a.len())] }
+pub fn mensch(mut r: Zufall) -> Mensch { let hemd = r.farbe(F_HEMD)
+    let haar = r.farbe(F_HAAR)
+    let hose = r.farbe(F_HOSE)
+    Mensch { da: true, hemd, haar, hose, g: 0.94 + r.neu() * 0.12 } }
+pub fn Flotte.neu(mut f: Flotte, o: Fb) -> u64 {
+    let b = o
+    b.p = f.rnd.neu() * 6.0
+    let g = 0.9 + f.rnd.neu() * 0.25
+    let ru = f.rnd.farbe(F_RUMPF)
+    let pl = f.rnd.farbe(F_PLANE)
+    if b.g == 0.0 { b.g = g }
+    if b.rumpf < -1.5 { b.rumpf = ru }
+    if b.plane < -1.5 { b.plane = pl }
+    f.liste.push(b)
+    f.liste.len() - 1
+}
+fn Flotte.frei(f: Flotte, w: Welt, x: f64, z: f64, d: f64) -> bool {
+    if w.im_haus(x, z, 0.0) || hypot(x - BAR_X, z - BAR_Z) <= 34.0 { return false }
+    for b in f.liste { if abs(b.x - x) <= d && hypot(b.x - x, b.z - z) <= d { return false } }
+    true
+}
+fn bunt(mut b: Fb, mut r: Zufall) { b.rumpf = r.farbe([14197276.0, 12794412.0, 2778800.0, 3116906.0, 14935265.0])
+    b.plane = r.farbe([12726063.0, 2053800.0, 14721564.0, 2789226.0, 2237995.0]) }
+/// Besatzung und Tempo je Sorte
+fn sorte(art: u64, mut r: Zufall) -> Fb {
+    let b = Fb {}
+    if art == 0 { b.segel = true
+        b.v0 = 1.3 + r.neu() * 1.6 }
+    else if art == 1 { b.v0 = 5.0 + r.neu() * 5.0
+        b.fahrer = mensch(mut r)
+        if r.neu() < 0.6 { b.gast = mensch(mut r) }
+        b.spur = true }
+    else if art == 2 { b.v0 = 4.0 + r.neu() * 4.0
+        b.fahrer = mensch(mut r)
+        b.gast = mensch(mut r)
+        b.spur = true }
+    else if art == 3 { b.v0 = 0.8 + r.neu() * 0.5
+        b.ruderer = mensch(mut r) }
+    else if art == 10 { b.v0 = 1.8 + r.neu() * 0.7
+        b.fahrer = mensch(mut r)
+        if r.neu() < 0.8 { b.gast = mensch(mut r) } }
+    else if art == 11 { b.v0 = 5.0 + r.neu() * 3.0
+        b.fahrer = mensch(mut r)
+        b.spur = true }
+    else if art == 12 { b.v0 = 8.0 + r.neu() * 4.0
+        b.fahrer = mensch(mut r)
+        b.spur = true }
+    else if art == 13 { b.v0 = 2.6 + r.neu() * 2.0
+        b.segel = true
+        b.fahrer = mensch(mut r)
+        b.gast = mensch(mut r)
+        bunt(mut b, mut r) }
+    else if art == 14 { b.v0 = 3.5 + r.neu() * 2.5
+        b.segel = true
+        b.fahrer = mensch(mut r)
+        bunt(mut b, mut r) }
+    else if art == 15 { b.v0 = 1.0 + r.neu() * 0.4
+        b.fahrer = mensch(mut r)
+        b.gast = mensch(mut r)
+        bunt(mut b, mut r) }
+    else if art == 16 { b.v0 = 0.9
+        b.fahrer = mensch(mut r)
+        b.gast = mensch(mut r) }
+    else if art == 17 { b.v0 = 0.8 + r.neu() * 0.4
+        b.fahrer = mensch(mut r)
+        bunt(mut b, mut r) }
+    else if art == 18 { b.v0 = 1.3 + r.neu() * 0.6
+        b.fahrer = mensch(mut r)
+        bunt(mut b, mut r) }
+    else if art == 19 { b.v0 = 1.3
+        b.fahrer = mensch(mut r) }
+    else if art == 20 { b.v0 = if r.neu() < 0.6 { 0.05 } else { 1.8 }
+        b.fahrer = mensch(mut r) }
+    else if art == 21 { b.v0 = 9.0
+        b.fahrer = mensch(mut r)
+        b.gast = mensch(mut r)
+        b.spur = true }
+    else { b.v0 = 4.2
+        b.fahrer = mensch(mut r)
+        b.spur = true
+        b.g = 1.0 }
+    b
+}
+/// k fahrende Boote ueber den See verteilen, einige sicher in der Naehe des Starts
+fn Flotte.los(mut f: Flotte, w: Welt, typ: u64, k: f64, tief: f64, art: u64, mut r2: Zufall) {
+    let i: f64 = 0.0
+    let v: u64 = 0
+    while i < k && v < 6000 { v += 1
+        let nah = i < k * 0.22
+        let a = f.rnd.neu()
+        let b = f.rnd.neu()
+        let x = if nah { BAR_X + (a - 0.4) * 1500.0 } else { -9000.0 + a * 11000.0 }
+        let z = if nah { BAR_Z + (b - 0.4) * 1700.0 } else { -8000.0 + b * 19000.0 }
+        if w.hoehe(x, z) > tief || !f.frei(w, x, z, 60.0) { continue }
+        let th = f.rnd.neu() * 6.28
+        let o = if art < 10 { let r = f.rnd
+            let q = sorte(art, mut r)
+            f.rnd = r
+            q } else { sorte(art, mut r2) }
+        o.typ = typ
+        o.x = x
+        o.z = z
+        o.th = th
+        o.fahrt = true
+        o.tief = tief
+        f.neu(o)
+        i += 1.0 }
+}
+pub fn Flotte.baue(mut f: Flotte, w: Welt) needs { G } {
+    let mob = f.mobil
+    let r0 = zufall(1)
+    // an Stegen
+    for s in w.stege {
+        let np = s.p.len() / 2
+        if s.a || np < 2 { continue }
+        let vorn = w.hoehe(s.p[0], s.p[1]) < w.hoehe(s.p[np * 2 - 2], s.p[np * 2 - 1])
+        let ex = if vorn { s.p[0] } else { s.p[np * 2 - 2] }
+        let ez = if vorn { s.p[1] } else { s.p[np * 2 - 1] }
+        let ix = if vorn { s.p[2] } else { s.p[np * 2 - 4] }
+        let iz = if vorn { s.p[3] } else { s.p[np * 2 - 3] }
+        let L = hypot(ex - ix, ez - iz)
+        if L < 7.0 { continue }
+        let tx = (ex - ix) / L
+        let tz = (ez - iz) / L
+        for sd in [-1.0f64, 1.0] { let k: f64 = 0.0
+            while k < min(3.0, L / 7.0) { let d = 3.8 + k * 7.0
+                k += 1.0
+                if f.rnd.neu() < 0.45 { continue }
+                let x = ex - tx * d - tz * 2.25 * sd
+                let z = ez - tz * d + tx * 2.25 * sd
+                if w.hoehe(x, z) > -0.5 || w.steg_ab(x, z) < 1.9 || !f.frei(w, x, z, 6.4) { continue }
+                let r = f.rnd.neu()
+                let g = 0.9 + f.rnd.neu() * 0.12
+                f.neu(Fb { typ: if r < 0.30 { T_MOTORBOOT } else if r < 0.45 { T_HOLZBOOT } else if r < 0.80 { T_PLANENBOOT } else { T_RUDERBOOT }, x, z, th: atan2(tz, -tx), g }) } }
+    }
+    // Bojenfelder vor dem Ufer
+    let nl = w.lin.len() / 4
+    for i in 0..nl { if f.rnd.neu() > 0.021 { continue }
+        let d = 30.0 + f.rnd.neu() * 60.0
+        let X = w.lin[i * 4] - w.lin[i * 4 + 2] * d
+        let Z = w.lin[i * 4 + 1] - w.lin[i * 4 + 3] * d
+        if w.hoehe(X, Z) > -2.4 || w.steg_ab(X, Z) < 16.0 || !f.frei(w, X, Z, 19.0) { continue }
+        f.bojen.push((X, Z))
+        if f.rnd.neu() < 0.72 { let r = f.rnd.neu()
+            f.neu(Fb { typ: if r < 0.46 { T_SEGELBOOT } else if r < 0.72 { T_PLANENBOOT } else if r < 0.88 { T_MOTORBOOT } else { T_HOLZBOOT }, x: X, z: Z, boje: true, bx: X, bz: Z }) } }
+    f.los(w, T_SEGELBOOT, if mob { 34.0 } else { 64.0 }, -9.0, 0, mut r0)
+    f.los(w, T_MOTORBOOT, 9.0, -7.0, 1, mut r0)
+    f.los(w, T_HOLZBOOT, 6.0, -7.0, 2, mut r0)
+    f.los(w, T_RUDERBOOT, 9.0, -1.6, 3, mut r0)
+    let k: u64 = 0
+    for i in 0..nl { if k >= 5 || f.rnd.neu() > 0.0016 { continue }
+        let X = w.lin[i * 4] - w.lin[i * 4 + 2] * 85.0
+        let Z = w.lin[i * 4 + 1] - w.lin[i * 4 + 3] * 85.0
+        if w.hoehe(X, Z) < -2.0 && f.frei(w, X, Z, 45.0) { let th = f.rnd.neu() * 6.0
+            let r = f.rnd
+            let m = mensch(mut r)
+            f.rnd = r
+            f.neu(Fb { typ: T_RUDERBOOT, x: X, z: Z, th, fahrt: true, tief: -1.4, v0: 0.8, ruderer: m })
+            k += 1 } }
+    for i in 0..nl { if f.inseln.len() > 9 || f.rnd.neu() > 0.0009 { continue }
+        let X = w.lin[i * 4] - w.lin[i * 4 + 2] * 42.0
+        let Z = w.lin[i * 4 + 1] - w.lin[i * 4 + 3] * 42.0
+        if w.hoehe(X, Z) < -1.6 && f.frei(w, X, Z, 26.0) { let t = f.rnd.neu() * 6.0
+            f.inseln.push([X, Z, t]) } }
+    f.inseln.push([BAD_X - 34.0, BAD_Z - 4.0, 0.4])
+    // Gaeste der Bar
+    let zd: f64 = 0.82
+    let r = f.rnd
+    for (x, y) in [(-0.9f64, 1.6f64), (-0.9, -1.6), (2.3, 1.5), (2.3, -1.5), (4.1, 0.2)] { for a in [0.6f64, 2.7, 4.7] { if r.neu() < 0.72 {
+        let m = mensch(mut r)
+        f.gaeste.push(Gast { steht: false, x: x + 0.70 * cos(a), z: -(y + 0.70 * sin(a)), y: zd + 0.47 - 0.9675, th: a + PI, m }) } } }
+    let bx: f64 = -5.3 + 1.35
+    for y in [-1.4f64, 0.0, 0.7] { let th = PI + (r.neu() - 0.5) * 0.7
+        let m = mensch(mut r)
+        f.gaeste.push(Gast { steht: true, x: bx + 1.75, z: -y, y: zd, th, m }) }
+    let m = mensch(mut r)
+    f.gaeste.push(Gast { steht: true, x: bx - 0.15, z: 0.5, y: zd, th: 0.1, m })
+    f.rnd = r
+    f.spuren_neu()
+    f.strasse(w)
+    f.da = true
+}
+/// zweites Bootspaket: neue Arten einfuehren, einige liegende Boote tauschen, weitere fahren lassen
+pub fn Flotte.mehr(mut f: Flotte, w: Welt) needs { G } {
+    let r = zufall(417)
+    let steg: [u64; 8] = [T_ELEKTROBOOT, T_KAJUETBOOT, T_SCHLAUCHBOOT, T_FISCHER, T_PLAETTE, T_TRETBOOT, T_ELEKTROBOOT, T_SCHWAN]
+    let boje: [u64; 4] = [T_KAJUETBOOT, T_ELEKTROBOOT, T_KAJUETBOOT, T_SCHLAUCHBOOT]
+    for b in mut f.liste {
+        if b.fahrt || r.neu() > 0.46 { continue }
+        if b.boje && b.typ == T_SEGELBOOT { continue }
+        b.typ = if b.boje { boje[r.wahl(4)] } else { steg[r.wahl(8)] }
+        b.rumpf = r.farbe(F_RUMPF)
+        b.plane = r.farbe(F_PLANE)
+        if b.typ == T_TRETBOOT { b.rumpf = r.farbe([14197276.0, 12794412.0, 2778800.0, 14935265.0]) } }
+    let k: f64 = if f.mobil { 0.6 } else { 1.0 }
+    f.los(w, T_ELEKTROBOOT, 9.0 * k, -3.0, 10, mut r)
+    f.los(w, T_KAJUETBOOT, 6.0 * k, -7.0, 11, mut r)
+    f.los(w, T_SCHLAUCHBOOT, 4.0, -4.0, 12, mut r)
+    f.los(w, T_KATAMARAN, 11.0 * k, -6.0, 13, mut r)
+    f.los(w, T_WINDSURFER, 10.0 * k, -3.0, 14, mut r)
+    f.los(w, T_TRETBOOT, 8.0 * k, -1.8, 15, mut r)
+    f.los(w, T_SCHWAN, 4.0, -1.8, 16, mut r)
+    f.los(w, T_SUP, 10.0 * k, -1.4, 17, mut r)
+    f.los(w, T_KAJAK, 8.0 * k, -1.6, 18, mut r)
+    f.los(w, T_PLAETTE, 3.0, -3.0, 19, mut r)
+    f.los(w, T_FISCHER, 9.0 * k, -3.5, 20, mut r)
+    f.los(w, T_RETTUNG, 2.0, -7.0, 21, mut r)
+    f.los(w, T_AUSFLUG, 2.0, -14.0, 22, mut r)
+    f.spuren_neu()
+}
+// ---------- Fahrspuren: Schaumband entlang der letzten Positionen
+pub fn Flotte.spuren_neu(mut f: Flotte) needs { G } {
+    let alt = move f.spuren
+    f.spuren = []
+    for i in 0..f.liste.len() { if !f.liste[i].spur { continue }
+        let d: Vec<f64> = []
+        for a in alt { if a.b == i { for x in a.d { d.push(x) } } }
+        f.spuren.push(Spurlinie { b: i, d }) }
+    let n = f.spuren.len()
+    if n <= f.sp_max { return }
+    if f.sp_max > 0 { G.vao_weg(f.sp_vao)
+        G.puffer_weg(f.sp_vb)
+        G.puffer_weg(f.sp_ib) }
+    f.sp_max = n
+    f.sp_vb = G.puffer_leer(PUF, (n * NSPUR * 2 * 20).to_u32(), LEB)
+    let ix: Vec<u32> = []
+    for b in 0..n { for i in 0..NSPUR - 1 { let k = ((b * NSPUR + i) * 2).to_u32()
+        for q in [k, k + 1, k + 2, k + 1, k + 3, k + 2] { ix.push(q) } } }
+    f.sp_ib = G.puffer_u(IDX, ix, FEST)
+    f.sp_vao = G.vao()
+    G.attr(0, f.sp_vb, 3, F32, 0, 0, 20, 0, 0)
+    G.attr(1, f.sp_vb, 2, F32, 0, 0, 20, 12, 0)
+    G.index(f.sp_ib)
+    G.vao_an(0)
+}
+/// Spurpunkte setzen und die sichtbaren Baender hochladen
+pub fn Flotte.spuren_update(mut f: Flotte, see: See, T: f64) needs { G } {
+    f.sp_d.truncate(0)
+    let C = f.C
+    let R = f.R
+    for s in mut f.spuren {
+        let b = f.liste[s.b]
+        if b.weg || b.sinkt > 0.0 || b.hy > 0.4 { s.d.truncate(0)
+            continue }
+        let he = TYP[b.typ].L * 0.44
+        let weit = if s.d.len() > 0 { hypot(b.x - s.d[0], b.z - s.d[1]) } else { 1e9 }
+        if weit > 60.0 { s.d.truncate(0) }
+        if weit > he - 0.4 + max(0.0, b.v - 9.0) * 0.07 {
+            // neuer Punkt vorne, der aelteste faellt weg
+            let m = s.d.len()
+            if m < NSPUR * 3 { for q in 0u64..3 { s.d.push(0.0) } }
+            let j = s.d.len() - 1
+            while j >= 3 { s.d[j] = s.d[j - 3]
+                j -= 1 }
+            s.d[0] = b.x - cos(b.th) * he
+            s.d[1] = b.z + sin(b.th) * he
+            s.d[2] = b.th }
+        let e = hypot(b.x - C.x, b.z - C.z)
+        if e > 4000.0 { continue }
+        let nah = e < 400.0
+        let np = s.d.len() / 3
+        for j in 0..NSPUR { let a = (if j < np { j } else { np - 1 }) * 3
+            let ax = s.d[a]
+            let az = s.d[a + 1]
+            let br = TYP[b.typ].B * 0.35 + j.to_f64() * 0.24
+            let kx = sin(s.d[a + 2]) * br
+            let kz = cos(s.d[a + 2]) * br
+            let y = (if nah { see.hoehe(ax, az, T) } else { 0.0 }) + 0.07 - R.y
+            let v = j.to_f64() / (NSPUR - 1).to_f64()
+            for x in [ax - kx - R.x, y, az - kz - R.z, 0.0, v, ax + kx - R.x, y, az + kz - R.z, 1.0, v] { f.sp_d.push(x.to_f32()) } }
+    }
+    f.sp_n = (f.sp_d.len() / 10 / NSPUR).to_u32()
+    if f.sp_n > 0 { G.puffer_teil_f(PUF, f.sp_vb, 0, f.sp_d) }
+}
+pub fn Flotte.spuren_zeichne(f: Flotte, schaum: u32) needs { G } { if f.sp_n == 0 { return }
+    G.nutze(f.p_spur)
+    G.tex_an(10, TEX2, schaum)
+    G.vao_an(f.sp_vao)
+    G.elemente(DREI, f.sp_n * (NSPUR - 1).to_u32() * 6, U32, 0) }
+
+fn catmull(a: f64, b: f64, c: f64, d: f64, t: f64) -> f64 { 0.5 * (2.0 * b + (c - a) * t + (2.0 * a - 5.0 * b + 4.0 * c - d) * t * t + (3.0 * b - a - 3.0 * c + d) * t * t * t) }
+/// Asphalt am Badeplatz (Lage aus dem Drohnenbild); links x, z, rechts x, z
+const ASPHALT: [[f64; 4]; 8] = [[57.0, -58.0, 49.5, -57.0], [46.3, -42.0, 39.6, -42.2], [37.2, -26.6, 31.6, -27.8], [30.7, -13.1, 25.7, -14.9], [27.6, -0.6, 22.5, -2.0], [25.6, 13.1, 20.4, 12.6], [24.6, 40.0, 19.4, 40.0], [25.6, 70.0, 20.4, 70.4]]
+fn Flotte.strasse(mut f: Flotte, w: Welt) needs { G } {
+    let v: Vec<f32> = []
+    let ix: Vec<u32> = []
+    let L: f64 = 0.0
+    let ax: f64 = 1e9
+    let az: f64 = 0.0
+    f.str_l = v3(BAD_X, 0.0, BAD_Z)
+    for i in 0u64..7 { for k in 0u64..12 {
+        let t = k.to_f64() / 12.0
+        let i0 = if i == 0 { 0 } else { i - 1 }
+        let i2 = i + 1
+        let i3 = if i + 2 > 7 { 7 } else { i + 2 }
+        let q: [f64; 4] = [0.0; 4]
+        for a in 0u64..4 { q[a] = catmull(ASPHALT[i0][a], ASPHALT[i][a], ASPHALT[i2][a], ASPHALT[i3][a], t) }
+        let mx = (q[0] + q[2]) / 2.0
+        let mz = (q[1] + q[3]) / 2.0
+        if ax < 1e8 { L += hypot(mx - ax, mz - az) }
+        ax = mx
+        az = mz
+        let hm = max(w.boden(BAD_X + mx, BAD_Z + mz), max(w.boden(BAD_X + q[0], BAD_Z + q[1]) - 0.1, w.boden(BAD_X + q[2], BAD_Z + q[3]) - 0.1)) + 0.06
+        for s in 0u64..5 { let e = s.to_f64() / 4.0
+            let x = q[0] + (q[2] - q[0]) * e
+            let z = q[1] + (q[3] - q[1]) * e
+            for c in [x, max(hm, w.boden(BAD_X + x, BAD_Z + z) + 0.04), z, e, L] { v.push(c.to_f32()) } }
+        let e = (v.len() / 5).to_u32() - 5
+        if e >= 5 { for s in 0u32..4 { for c in [e + s - 5, e + s - 4, e + s, e + s - 4, e + s + 1, e + s] { ix.push(c) } } }
+    } }
+    let vb = G.puffer_f(PUF, v, FEST)
+    let ib = G.puffer_u(IDX, ix, FEST)
+    f.str_vao = G.vao()
+    G.attr(0, vb, 3, F32, 0, 0, 20, 0, 0)
+    G.attr(1, vb, 2, F32, 0, 0, 20, 12, 0)
+    G.index(ib)
+    G.vao_an(0)
+    f.str_n = ix.len().to_u32()
+}
+/// der Szenenblock muss den Versatz zum Badeplatz enthalten (str_l)
+pub fn Flotte.strasse_zeichne(f: Flotte) needs { G } { if f.str_n == 0 { return }
+    G.nutze(f.p_str)
+    G.vao_an(f.str_vao)
+    G.elemente(DREI, f.str_n, U32, 0) }
+
+/// Moebel am Badeplatz stehen der Figur im Weg
+pub fn im_weg(x: f64, z: f64) -> bool {
+    let X = x - BAD_X
+    let Z = z - BAD_Z
+    if abs(X) > 12.0 || abs(Z) > 12.0 { return false }
+    for (p, q, l, b) in [(-3.1f64, 2.3f64, 1.1f64, 1.0f64), (0.6, -2.5, 1.2, 1.0), (-1.65, 0.6, 0.9, 1.3), (6.6, 4.4, 0.3, 0.3)] { if abs(X - p) < l + 0.15 && abs(Z - q) < b + 0.05 { return true } }
+    false
+}
+/// Mensch ueber Bord: fliegt los und schwimmt dann; liefert seine Nummer
+pub fn Flotte.ueber_bord(mut f: Flotte, m: Mensch, x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64, L: f64) -> u64 needs { W } {
+    f.leute_nr += 1
+    let sd: f64 = if zz() < 0.5 { -1.0 } else { 1.0 }
+    f.leute.push(Schwimmer { m, x, y, z, vx, vy, vz, dw: sd * (3.0 + zz() * 4.0), th: zz() * 6.0, L, p: zz() * 6.0, nr: f.leute_nr })
+    if f.leute.len() > 14 { f.leute.reverse()
+        f.leute.truncate(14)
+        f.leute.reverse() }
+    f.leute_nr
+}
+/// Boot verliert Halt: Leute springen, Rumpf sinkt
+pub fn Flotte.versenke(mut f: Flotte, i: u64) needs { W } {
+    let b = f.liste[i]
+    if b.sinkt > 0.0 { return }
+    b.sinkt = 0.01
+    b.l0 = b.fahrer
+    b.l1 = b.gast
+    for m in [b.fahrer, b.gast, b.ruderer] { if m.da { let w = zz() * 6.28
+        f.ueber_bord(m, b.x, 1.2, b.z, cos(w) * 2.5, 4.0 + zz() * 2.0, sin(w) * 2.5, 26.0) } }
+    b.fahrer.da = false
+    b.gast.da = false
+    f.liste[i] = b
+}
+/// Schaden an einem anderen Boot, Treffpunkt im Boot
+pub fn Flotte.beschaedige(mut f: Flotte, i: u64, wert: f64, lx: f64, ly: f64, lz: f64) -> f64 {
+    let b = f.liste[i]
+    b.hp = max(0.0, b.hp - wert)
+    let gleich = b.beule[3] > 0.0 && hypot(b.beule[0] - lx, b.beule[2] - lz) < 1.5
+    let st = min(1.0, (if gleich { b.beule[3] } else { 0.0 }) + wert * 2.2 + 0.12)
+    if st >= b.beule[3] * 0.6 { b.beule = [lx, ly, lz, st] }
+    b.wippe = min(1.0, b.wippe + wert * 2.0)
+    f.liste[i] = b
+    b.hp
+}
+/// gesunkenes Boot anderswo neu einsetzen
+pub fn Flotte.erneuern(mut f: Flotte, i: u64, w: Welt) needs { W } {
+    let b = f.liste[i]
+    b.sinkt = 0.0
+    b.hp = 1.0
+    b.russ = 0.0
+    b.beule = [0.0; 4]
+    b.brand = 0.0
+    if b.l0.da || b.l1.da { b.fahrer = b.l0
+        b.gast = b.l1 }
+    if b.fahrt { for k in 0u64..60 { let x = -9000.0 + zz() * 11000.0
+        let z = -8000.0 + zz() * 19000.0
+        if w.hoehe(x, z) < b.tief && hypot(x - f.C.x, z - f.C.z) > 700.0 { b.x = x
+            b.z = z
+            break } } }
+    f.liste[i] = b
+}
+/// Matrix eines Boots: Hoehe, Nicken, Rollen
+pub fn boot_m(x: f64, y: f64, z: f64, th: f64, nick: f64, roll: f64, g: f64) -> M4 { m4trs(v3(x, y, z), qyzx(roll, th, nick), v3(g, g, g)) }

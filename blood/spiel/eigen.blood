@@ -1,0 +1,262 @@
+// Eigenes Boot und Figur: Netze, Skelett, Schatten, Zeichnen
+namespace cruiser
+
+pub const NBEULEN: u64 = 14
+pub struct Netzpuffer { vao: u32 = 0, vb: u32 = 0, ib: u32 = 0, n: u32 = 0 }
+/// Eckpunktpuffer eines GLB anlegen; haut: mit Gelenken, Bildort und Farbe
+pub fn netzpuffer(g: Geo) -> Netzpuffer needs { G } {
+    let vb = G.puffer_u(PUF, g.v, FEST)
+    let ib = G.puffer_u(IDX, g.i, FEST)
+    let s = (g.breite * 4).to_u32()
+    let vao = G.vao()
+    G.attr(0, vb, 3, F32, 0, 0, s, 0, 0)
+    G.attr(1, vb, 4, I16, 0, 1, s, 12, 0)
+    if g.breite == 10 {
+        G.attr(2, vb, 4, U8, 0, 1, s, 20, 0)
+        G.attr(3, vb, 4, U8, 1, 0, s, 24, 0)
+        G.attr(4, vb, 2, F32, 0, 0, s, 28, 0)
+        G.attr(5, vb, 4, U8, 1, 0, s, 36, 0)
+    }
+    if g.breite == 7 { G.attr(4, vb, 2, F32, 0, 0, s, 20, 0) }
+    G.index(ib)
+    G.vao_an(0)
+    Netzpuffer { vao, vb, ib, n: g.i.len().to_u32() }
+}
+pub fn modell_leer() -> Modell { Modell { knoten: [], netze: [], gelenke: [], bind: [], clips: [], bilder: [] } }
+
+pub struct Eigen {
+    boot: Modell, np: Netzpuffer = Netzpuffer {}, m: Vec<M4>, an: Vec<bool>, figur: Modell, fp: Netzpuffer = Netzpuffer {}, fm: Vec<M4>, kn: Vec<f32>, kpuf: u32 = 0,
+    p: u32 = 0, pf: u32 = 0, ps: u32 = 0, pfs: u32 = 0, l: [i32; 6] = [0; 6], ls: [i32; 5] = [0; 5], lf: [i32; 2] = [0; 2],
+    bd: Vec<f32>, bdr: Vec<f32>, nb: u64 = 0, russ: f64 = 0.0, iris: u32 = 0, gesicht: u32 = 0,
+    s_tex: u32 = 0, s_fbo: u32 = 0, s_n: u32 = 4096, s_m: M4 = M4 { m: [0.0; 16] }, s_c: V3 = V3 {},
+    /// Lage in der Welt
+    ort: V3 = V3 {}, q: Q = Q {}, boot_an: bool = true, figur_an: bool = true, f_ort: V3 = V3 {}, f_q: Q = Q {}, f_boot: bool = true, kopf: f64 = 1.0,
+    gleich: Vec<Q>, i_rad: [u64; 3] = [9999; 3], q_rad: [Q; 3] = [Q {}; 3], i_prop: u64 = 9999, prop: f64 = 0.0, i_kopf: u64 = 9999, maske: bool = false, tuch_ab: u32 = 0, tuch_n: u32 = 0 }
+
+pub fn eigen_neu(mobil: bool) -> Eigen needs { G } {
+    let e = Eigen { boot: modell_leer(), m: [], an: [], figur: modell_leer(), fm: [], kn: Vec.filled(720, 0.0f32), bd: Vec.filled(56, 0.0f32), bdr: Vec.filled(56, 0.0f32), gleich: [] }
+    e.p = shader("#define BOOT\n", [G_STOFFE, G_MODELL_VS], [G_DUNST, G_OBER, G_LICHT, G_PBR, G_ORT, G_MODELL_FS])
+    e.pf = shader("#define HAUT\n#define BILDUV\n", [G_STOFFE, G_MODELL_VS], [G_DUNST, G_OBER, G_LICHT, G_PBR, G_ORT, G_MODELL_FS])
+    e.ps = shader("#define BOOT\n", [G_STOFFE, G_MODELL_VS], [G_TIEFE_FS])
+    e.pfs = shader("#define HAUT\n", [G_STOFFE, G_MODELL_VS], [G_TIEFE_FS])
+    e.kpuf = G.puffer_leer(UBO, 2880, LEB)
+    G.ubo(2, e.kpuf)
+    e.s_n = if mobil { 1024 } else { 4096 }
+    let (t, f) = schattenkarte(e.s_n)
+    e.s_tex = t
+    e.s_fbo = f
+    e
+}
+pub fn Eigen.verdrahte(mut e: Eigen) needs { G } {
+    for p in [e.p, e.pf, e.ps, e.pfs] { verdrahte(p) }
+    e.l = [G.ort(e.p, "uKnoten"), G.ort(e.p, "uBoot"), G.ort(e.p, "uAnz"), G.ort(e.p, "uD"), G.ort(e.p, "uDr"), G.ort(e.p, "uRuss")]
+    e.ls = [G.ort(e.ps, "uKnoten"), G.ort(e.ps, "uBoot"), G.ort(e.ps, "uAnz"), G.ort(e.ps, "uD"), G.ort(e.ps, "uDr")]
+    e.lf = [G.ort(e.pf, "uTracht"), G.ort(e.pf, "uNass")]
+}
+pub fn Eigen.lies_boot(mut e: Eigen, d: [u8], mobil: bool, mut st: Stoffe) needs { G } {
+    let g = Geo { v: [], i: [], breite: 5 }
+    if (try glb_lies(d, 0, mobil, mut st, mut g)).ok() is .Some(m) {
+        e.np = netzpuffer(g)
+        e.m = Vec.filled(m.knoten.len(), m4id())
+        e.an = Vec.filled(m.knoten.len(), true)
+        let r: [str; 3] = ["lenkrad", "lenkrad_speichen", "lenkrad_gravur"]
+        for i in 0u64..3 { let k = m.finde(r[i])
+            e.i_rad[i] = k
+            if k != 9999 { e.q_rad[i] = m.knoten[k].q } }
+        e.i_prop = m.finde("propeller")
+        e.boot = move m
+    }
+}
+pub fn Eigen.lies_figur(mut e: Eigen, d: [u8], mobil: bool, mut st: Stoffe) needs { G, W } {
+    let g = Geo { v: [], i: [], breite: 10 }
+    if (try glb_lies(d, 1, mobil, mut st, mut g)).ok() is .Some(m) {
+        e.tuch_ab = g.i.len().to_u32()
+        bandana(mut g, m, mut st)
+        e.tuch_n = g.i.len().to_u32() - e.tuch_ab
+        e.fp = netzpuffer(g)
+        e.fm = Vec.filled(m.knoten.len(), m4id())
+        for k in m.knoten { e.gleich.push(k.q) }
+        e.i_kopf = m.finde("kopf")
+        for i in 0..m.bilder.len() { let (ab, n) = m.bilder[i]
+            W.bild_aus(d[ab..ab + n], (30 + i).to_u32()) }
+        e.figur = move m
+    }
+}
+/// Halstuch vor Mund und Nase, dem Gesicht angepasst (GTA-Modus)
+fn bandana(mut g: Geo, m: Modell, mut st: Stoffe) {
+    let kopf = m.finde("kopf")
+    let gel: u32 = 0
+    for i in 0..m.gelenke.len() { if m.gelenke[i] == kopf { gel = i.to_u32() } }
+    let P: Vec<V3> = []
+    let ist: Vec<bool> = []
+    for n in st.namen { ist.push(n.starts_with("e:kopf_gesicht") || n.starts_with("e:kopf_nacken")) }
+    let top: f64 = -9.0
+    for i in 0..g.v.len() / 10 { let s = (g.v[i * 10 + 4] >> 16).to_u64()
+        if s >= ist.len() || !ist[s] { continue }
+        let p = v3(std.f32.from_bits(g.v[i * 10]).to_f64(), std.f32.from_bits(g.v[i * 10 + 1]).to_f64(), std.f32.from_bits(g.v[i * 10 + 2]).to_f64())
+        top = max(top, p.y)
+        P.push(p) }
+    if P.len() == 0 { return }
+    let na = v3(0.0, 0.0, -9.0)
+    for p in P { if abs(p.x) < 0.02 && p.y < top - 0.09 && p.y > top - 0.17 && p.z > na.z { na = p } }
+    let mz = na.z - 0.115
+    let y0 = na.y + 0.012
+    let N: u64 = 40
+    let H: u64 = 12
+    let nr = st.dazu("tuch", Stoff { rau: 0.85, was: TUCH }).to_u32()
+    let o: Vec<V3> = []
+    let ra: Vec<f64> = []
+    for j in 0..H + 1 { for i in 0..N + 1 { let w = (i.to_f64() / N.to_f64() * 2.0 - 1.0) * 1.95
+        let t = j.to_f64() / H.to_f64()
+        let y = y0 - 0.012 * abs(w) - t * (0.045 + 0.115 * max(0.0, 1.0 - abs(w) / 1.5))
+        let hoch = max(y, na.y - 0.085)
+        let r: f64 = 0.05
+        for p in P { if abs(p.y - hoch) > 0.013 { continue }
+            let l = hypot(p.x, p.z - mz)
+            if l > r && abs(wdiff(atan2(p.x, p.z - mz) - w)) < 0.16 { r = l } }
+        r += 0.007 + t * 0.006
+        if j > 0 { r = max(r, ra[(j - 1) * (N + 1) + i] - 0.004) }
+        ra.push(r)
+        o.push(v3(sin(w) * r, y, mz + cos(w) * r)) } }
+    let b = (g.v.len() / 10).to_u32()
+    let S = N + 1
+    for j in 0..H + 1 { for i in 0..S { let k = j * S + i
+        let dx = o[if i < N { k + 1 } else { k }].minus(o[if i > 0 { k - 1 } else { k }])
+        let dy = o[if j < H { k + S } else { k }].minus(o[if j > 0 { k - S } else { k }])
+        let n = dy.kreuz(dx).norm()
+        for x in [o[k].x, o[k].y, o[k].z] { g.v.push(x.to_f32().to_bits()) }
+        g.v.push(i16wort(n.x.to_f32()) | (i16wort(n.y.to_f32()) << 16))
+        g.v.push(i16wort(n.z.to_f32()) | (nr << 16))
+        g.v.push(gel)
+        g.v.push(255)
+        g.v.push((i.to_f64() / N.to_f64() * 4.0).to_f32().to_bits())
+        g.v.push((j.to_f64() / H.to_f64() * 2.2).to_f32().to_bits())
+        g.v.push(0xFFFFFFFF)
+        if i < N && j < H { let a = b + k.to_u32()
+            let s = S.to_u32()
+            for q in [a, a + s, a + 1, a + 1, a + s, a + s + 1] { g.i.push(q) } } } }
+}
+/// Bewegung i zur Zeit t auf die Figur legen
+pub fn Eigen.clip(mut e: Eigen, i: u64, t: f64) { let c = move e.figur.clips
+    e.figur.clips = []
+    c[i].setze(t, mut e.figur)
+    e.figur.clips = move c }
+pub fn Eigen.zeige(mut e: Eigen, name: str, an: bool) { let k = e.boot.finde(name)
+    if k != 9999 { e.an[k] = an } }
+/// Knotenmatrizen eines Modells im eigenen Raum
+pub fn matrizen(m: Modell, mut aus: Vec<M4>) {
+    let n = m.knoten.len()
+    let da: Vec<bool> = Vec.filled(n, false)
+    let offen = n
+    for runde in 0u64..40 { if offen == 0 { break }
+        for i in 0..n { if da[i] { continue }
+            let el = m.knoten[i].eltern
+            if el != 9999 && !da[el] { continue }
+            let l = m4trs(m.knoten[i].t, m.knoten[i].q, m.knoten[i].s)
+            aus[i] = if el == 9999 { l } else { aus[el].mal(l) }
+            da[i] = true
+            offen -= 1 } }
+}
+/// Bewegung zur Zeit t auf die Knoten legen
+pub fn Clip.setze(c: Clip, t_: f64, mut m: Modell) {
+    let t = t_.to_f32()
+    for s in c.spuren {
+        let n = s.zeit.len()
+        if n == 0 { continue }
+        let i: u64 = 0
+        let hi = n - 1
+        // letzte Stuetzstelle vor t
+        while i < hi { let mi = (i + hi + 1) / 2
+            if s.zeit[mi] <= t { i = mi } else { hi = mi - 1 } }
+        let k = if i + 1 < n { i + 1 } else { i }
+        let a: f64 = 0.0
+        if k != i && !s.stufe { a = k01(((t - s.zeit[i]) / (s.zeit[k] - s.zeit[i])).to_f64()) }
+        if s.was == 1 {
+            let q0 = q4(s.wert[i * 4].to_f64(), s.wert[i * 4 + 1].to_f64(), s.wert[i * 4 + 2].to_f64(), s.wert[i * 4 + 3].to_f64())
+            let q1 = q4(s.wert[k * 4].to_f64(), s.wert[k * 4 + 1].to_f64(), s.wert[k * 4 + 2].to_f64(), s.wert[k * 4 + 3].to_f64())
+            m.knoten[s.knoten].q = if a == 0.0 { q0 } else { q0.zu(q1, a) }
+        } else {
+            let v0 = v3(s.wert[i * 3].to_f64(), s.wert[i * 3 + 1].to_f64(), s.wert[i * 3 + 2].to_f64())
+            let v1 = v3(s.wert[k * 3].to_f64(), s.wert[k * 3 + 1].to_f64(), s.wert[k * 3 + 2].to_f64())
+            if s.was == 0 { m.knoten[s.knoten].t = v0.zu(v1, a) } else { m.knoten[s.knoten].s = v0.zu(v1, a) }
+        }
+    }
+}
+/// Lage der Figur in der Welt, bezogen auf den Bezugspunkt R
+pub fn Eigen.figur_welt(e: Eigen, R: V3) -> M4 {
+    if e.f_boot { m4tq(e.ort.minus(R), e.q).mal(m4tq(e.f_ort, e.f_q)) } else { m4tq(e.f_ort.minus(R), e.f_q) }
+}
+/// Matrizen fuer dieses Bild; R = Bezugspunkt aller Modelle (nahe der Kamera)
+pub fn Eigen.rechne(mut e: Eigen, R: V3, ruder: f64) needs { G } {
+    for i in 0u64..3 { if e.i_rad[i] != 9999 { e.boot.knoten[e.i_rad[i]].q = e.q_rad[i].mal(qx(-ruder * 0.55)) } }
+    if e.i_prop != 9999 { e.boot.knoten[e.i_prop].q = qx(e.prop) }
+    if e.boot.knoten.len() > 0 { matrizen(e.boot, mut e.m) }
+    if e.figur_an && e.figur.knoten.len() > 0 {
+        if e.i_kopf != 9999 { e.figur.knoten[e.i_kopf].s = v3(e.kopf, e.kopf, e.kopf) }
+        matrizen(e.figur, mut e.fm)
+        let w = e.figur_welt(R)
+        for i in 0..e.figur.gelenke.len() {
+            let k = w.mal(e.fm[e.figur.gelenke[i]]).mal(e.figur.bind[i])
+            for z in 0u64..3 { for s in 0u64..4 { e.kn[i * 12 + z * 4 + s] = k.m[s * 4 + z].to_f32() } }
+        }
+        G.puffer_teil_f(UBO, e.kpuf, 0, e.kn)
+    }
+}
+fn Eigen.boot_teile(e: Eigen, l: [i32], von: u64, bis: u64, R: V3) needs { G } {
+    G.m4(l[1], m4tq(e.ort.minus(R), e.q).f32())
+    G.i1(l[2], e.nb.to_i32())
+    if e.nb > 0 { G.fv(l[3], 4, e.bd)
+        G.fv(l[4], 4, e.bdr) }
+    G.vao_an(e.np.vao)
+    for i in 0..e.boot.knoten.len() {
+        let n = e.boot.knoten[i].netz
+        if n == 9999 || !e.sichtbar(i) { continue }
+        let a = e.boot.netze[n].ab[von]
+        let b = e.boot.netze[n].ab[bis]
+        if b <= a { continue }
+        G.m4(l[0], e.m[i].f32())
+        G.elemente(DREI, b - a, U32, a * 4)
+    }
+}
+fn Eigen.sichtbar(e: Eigen, i_: u64) -> bool { let i = i_
+    while i != 9999 { if !e.an[i] { return false }
+        i = e.boot.knoten[i].eltern }
+    true }
+/// von/bis: Teilbereiche der Netze, siehe Netz
+pub fn Eigen.zeichne(e: Eigen, von: u64, bis: u64, R: V3, tracht: f64, nass: f64) needs { G } {
+    if e.boot_an && e.np.n > 0 { G.nutze(e.p)
+        G.f1(e.l[5], e.russ)
+        e.boot_teile(e.l, von, bis, R) }
+    if e.figur_an && e.fp.n > 0 { G.nutze(e.pf)
+        G.f1(e.lf[0], tracht)
+        G.f1(e.lf[1], nass)
+        G.tex_an(8, TEX2, e.gesicht)
+        G.tex_an(9, TEX2, e.iris)
+        e.figur_teile(von, bis) }
+}
+fn Eigen.figur_teile(e: Eigen, von: u64, bis: u64) needs { G } {
+    G.vao_an(e.fp.vao)
+    for n in e.figur.netze { if n.ab[bis] > n.ab[von] { G.elemente(DREI, n.ab[bis] - n.ab[von], U32, n.ab[von] * 4) } }
+    if e.maske && von == 0 && e.tuch_n > 0 { G.elemente(DREI, e.tuch_n, U32, e.tuch_ab * 4) }
+}
+/// Schattenkarte rund ums Boot (oder die Figur); Ziel = Mitte in der Welt
+pub fn Eigen.schatten(mut e: Eigen, ziel: V3, h: Himmel, R: V3, mut sz: Szene) needs { G } {
+    let S = if h.sonne.y > 0.02 { h.sonne } else { v3(h.sonne.x, 0.02, h.sonne.z).norm() }
+    let v = m4tq(S.mal(25.0), qblick(S.mal(25.0), V3 {}, v3(0.0, 1.0, 0.0))).umkehr()
+    let vp = m4ortho(-5.2, 5.2, -5.2, 5.2, 1.0, 60.0).mal(v)
+    e.s_c = ziel
+    e.s_m = halbiere(vp)
+    sz.himmel(h)
+    sz.versatz(R.minus(ziel))
+    sz.kamera(vp, v, ziel, 0.0)
+    sz.lade(3)
+    G.fbo_an(e.s_fbo)
+    G.sicht(0, 0, e.s_n, e.s_n)
+    G.tiefe(1)
+    G.leere(B_TIEFE)
+    if e.boot_an && e.np.n > 0 { G.nutze(e.ps)
+        e.boot_teile(e.ls, 0, 2, R) }
+    if e.figur_an && e.fp.n > 0 { G.nutze(e.pfs)
+        e.figur_teile(0, 2) }
+}
+pub fn Eigen.schatten_m(e: Eigen, C: V3) -> M4 { e.s_m.mal(m4ort(C.x - e.s_c.x, C.y - e.s_c.y, C.z - e.s_c.z)) }

@@ -1,0 +1,121 @@
+// Bildaufbau: Render-Ziele und Durchgaenge (Schatten, Spiegel, Szene, Wasser, Durchsichtiges, Glanz, Tonwertkurve)
+namespace cruiser
+
+const GLANZ_FS: str = r#"
+in vec2 vUv; uniform sampler2D F; uniform vec2 d; uniform float s; void main(){ vec3 c = vec3(0.); float w = 0.; for (int i = -7; i <= 7; i++) { float g = exp(-float(i*i)/18.); vec3 q = min(texture2D(F, vUv+d*float(i)).rgb, vec3(12.)); c += mix(q, max(q-1.05, 0.), s)*g; w += g; } gl_FragColor = vec4(c/w, 1.); }
+"#
+const SCHLUSS_FS: str = r#"
+in vec2 vUv; uniform sampler2D F, B; uniform float bel, regen; uniform vec2 g; float hs(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233)))*43758.5453); }
+vec3 kurve(vec3 x){ x = max(x, 0.); vec3 h = .58+.42*(1.-exp(-(max(x, .58)-.58)/.46)); x = mix(x, h, step(.58, x)); x = mix(12.92*x, 1.055*pow(x, vec3(1./2.4))-.055, step(.0031308, x)); float l = dot(x, vec3(.3, .6, .1)); x = mix(vec3(l), x, 1.10); return x+.30*(x-.45)*x*(1.-x)*2.4; }
+void main(){ vec2 e = 1./g; vec3 c = texture2D(F, vUv).rgb; vec3 n = texture2D(F, vUv+vec2(0., e.y)).rgb, s = texture2D(F, vUv-vec2(0., e.y)).rgb, o = texture2D(F, vUv+vec2(e.x, 0.)).rgb, w = texture2D(F, vUv-vec2(e.x, 0.)).rgb; vec3 lo = min(c, min(min(n, s), min(o, w))), hi = max(c, max(max(n, s), max(o, w))); c = clamp(c+(c*4.-n-s-o-w)*.10, lo, hi); c += texture2D(B, vUv).rgb*.35;
+ if (regen > 0.) { vec2 q = vUv*vec2(g.x/g.y, 1.); float R = 0.; for (float i = 1.; i < 4.; i++) { vec2 p = (q+vec2(q.y*.10, 0.))*vec2(34.*i, 2.6*i); p.y += uT*(10.+i*2.)+hs(vec2(floor(p.x), i))*9.; vec2 id = floor(p); float h = hs(id); vec2 f = fract(p)-.5; R += step(1.-regen*.55, h)*smoothstep(.09, .0, abs(f.x+(hs(id+3.)-.5)*.7))*smoothstep(.5, .1, abs(f.y))/i; } c = mix(c, vec3(.66, .70, .74)*max(dot(c, vec3(.33)), .06)*1.9+.02, clamp(R*.75, 0., .65)); }
+ c = kurve(c*bel); vec2 v = vUv-.5; c *= 1.-dot(v, v)*.22; c += (hs(gl_FragCoord.xy+fract(uT)*61.)-.5)*.012; gl_FragColor = vec4(c, 1.); }
+"#
+@derive(Copy)
+pub struct Kamera { ort: V3 = V3 {}, q: Q = Q {}, fov: f64 = 50.0, nah: f64 = 0.25, seite: f64 = 1.6 }
+pub fn Kamera.vor(k: Kamera) -> V3 { k.q.dreh(v3(0.0, 0.0, -1.0)) }
+pub fn Kamera.blick(mut k: Kamera, ziel: V3, hoch: V3) { k.q = qblick(k.ort, ziel, hoch) }
+
+pub struct Bild { w: u32 = 0, h: u32 = 0, sw: u32 = 0, sh: u32 = 0, gw: u32 = 0, gh: u32 = 0, mobil: bool, proben: u32 = 4,
+    ms: u32 = 0, ms_c: u32 = 0, ms_d: u32 = 0, r: u32 = 0, r_c: u32 = 0, r_d: u32 = 0, sm: u32 = 0, sm_c: u32 = 0, sm_d: u32 = 0, s: u32 = 0, s_c: u32 = 0, s_d: u32 = 0, g1: Ziel = Ziel {}, g2: Ziel = Ziel {},
+    p_glanz: u32 = 0, p_schluss: u32 = 0, lg: [i32; 2] = [0; 2], lc: [i32; 3] = [0; 3] }
+
+pub fn bild_neu(mobil: bool) -> Bild needs { G } {
+    let b = Bild { mobil, proben: if mobil { 2 } else { 4 } }
+    b.p_glanz = shader("", [G_VOLL], [GLANZ_FS])
+    b.p_schluss = shader("", [G_VOLL], [SCHLUSS_FS])
+    b
+}
+pub fn Bild.verdrahte(mut b: Bild) needs { G } {
+    verdrahte(b.p_glanz)
+    verdrahte(b.p_schluss)
+    b.lg = [G.ort(b.p_glanz, "d"), G.ort(b.p_glanz, "s")]
+    b.lc = [G.ort(b.p_schluss, "bel"), G.ort(b.p_schluss, "regen"), G.ort(b.p_schluss, "g")]
+}
+fn bildtex(w: u32, h: u32, innen: u32, filter: u32) -> u32 needs { G } { let t = G.tex(TEX2, RAND, filter, filter, 1)
+    G.tex_speicher(TEX2, t, 1, innen, w, h)
+    t }
+pub fn Bild.groesse(mut b: Bild, w: u32, h: u32) needs { G } {
+    if b.w != 0 {
+        for f in [b.ms, b.r, b.sm, b.s, b.g1.f, b.g2.f] { G.fbo_weg(f) }
+        for r in [b.ms_c, b.ms_d, b.sm_c, b.sm_d] { G.rb_weg(r) }
+        for t in [b.r_c, b.r_d, b.s_c, b.s_d, b.g1.t, b.g2.t] { G.tex_weg(t) }
+    }
+    b.w = if w < 16 { 16 } else { w }
+    b.h = if h < 16 { 16 } else { h }
+    let f: f64 = if b.mobil { 0.4 } else { 0.75 }
+    b.sw = (b.w.to_f64() * f).to_u32()
+    b.sh = (b.h.to_f64() * f).to_u32()
+    b.gw = b.w / 4
+    b.gh = b.h / 4
+    b.ms = G.fbo()
+    b.ms_c = G.rb(b.proben, RGBA16F, b.w, b.h)
+    b.ms_d = G.rb(b.proben, T24, b.w, b.h)
+    G.fbo_rb(b.ms, FARBE0, b.ms_c)
+    G.fbo_rb(b.ms, TIEFE, b.ms_d)
+    b.r = G.fbo()
+    b.r_c = bildtex(b.w, b.h, RGBA16F, LIN)
+    b.r_d = bildtex(b.w, b.h, T24, NAH)
+    G.fbo_tex(b.r, FARBE0, TEX2, b.r_c, 0)
+    G.fbo_tex(b.r, TIEFE, TEX2, b.r_d, 0)
+    b.s = G.fbo()
+    b.s_c = bildtex(b.sw, b.sh, RGBA16F, LIN)
+    b.s_d = bildtex(b.sw, b.sh, T24, NAH)
+    G.fbo_tex(b.s, FARBE0, TEX2, b.s_c, 0)
+    G.fbo_tex(b.s, TIEFE, TEX2, b.s_d, 0)
+    if !b.mobil { b.sm = G.fbo()
+        b.sm_c = G.rb(4, RGBA16F, b.sw, b.sh)
+        b.sm_d = G.rb(4, T24, b.sw, b.sh)
+        G.fbo_rb(b.sm, FARBE0, b.sm_c)
+        G.fbo_rb(b.sm, TIEFE, b.sm_d) } else { b.sm = 0
+        b.sm_c = 0
+        b.sm_d = 0 }
+    for i in 0u64..2 { let t = bildtex(b.gw, b.gh, RGBA16F, LIN)
+        let f = G.fbo()
+        G.fbo_tex(f, FARBE0, TEX2, t, 0)
+        if i == 0 { b.g1 = Ziel { t, f } } else { b.g2 = Ziel { t, f } } }
+    let _ = G.fbo_ok(b.ms)
+    let _ = G.fbo_ok(b.r)
+    let _ = G.fbo_ok(b.s)
+}
+/// Glanz und Tonwertkurve auf den Bildschirm
+pub fn Bild.schluss(b: Bild, h: Himmel, regen: f64, wolke: f64) needs { G } {
+    G.aus(TTEST)
+    G.aus(MISCH)
+    G.nutze(b.p_glanz)
+    G.sicht(0, 0, b.gw, b.gh)
+    G.fbo_an(b.g1.f)
+    G.tex_an(0, TEX2, b.r_c)
+    G.f2(b.lg[0], 1.4 / b.gw.to_f64(), 0.0)
+    G.f1(b.lg[1], 1.0)
+    G.felder(DREI, 0, 3)
+    G.fbo_an(b.g2.f)
+    G.tex_an(0, TEX2, b.g1.t)
+    G.f2(b.lg[0], 0.0, 1.4 / b.gh.to_f64())
+    G.f1(b.lg[1], 0.0)
+    G.felder(DREI, 0, 3)
+    G.nutze(b.p_schluss)
+    G.fbo_an(0)
+    G.sicht(0, 0, b.w, b.h)
+    G.tex_an(0, TEX2, b.r_c)
+    G.tex_an(1, TEX2, b.g2.t)
+    G.f1(b.lc[0], mix(2.6, 1.12, sm(-8.0, 12.0, h.el)) * 0.80 * (1.0 + 0.25 * max(0.0, wolke - 1.0)))
+    G.f1(b.lc[1], regen)
+    G.f2(b.lc[2], b.w.to_f64(), b.h.to_f64())
+    G.felder(DREI, 0, 3)
+    G.an(TTEST)
+}
+/// waagrechter Blickwinkel: Mitte und halbe Breite (>= PI: rundum), fuer den Wasserfaecher
+pub fn faecher(k: Kamera, ty: f64, tx: f64) -> (f64, f64) {
+    let v = k.vor()
+    let m = atan2(v.z, v.x)
+    if hypot(v.x, v.z) < 0.2 { return (m, 4.0) }
+    let halb: f64 = 0.0
+    for sx in [-1.0f64, 1.0] { for sy in [-1.0f64, 1.0] {
+        let d = k.q.dreh(v3(sx * tx, sy * ty, -1.0))
+        // Strahl knickt nach hinten: Blick fast senkrecht
+        if d.x * v.x + d.z * v.z <= 0.05 * hypot(v.x, v.z) { return (m, 4.0) }
+        halb = max(halb, abs(wdiff(atan2(d.z, d.x) - m)))
+    } }
+    (m, halb + 0.04)
+}

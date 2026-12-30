@@ -1,5 +1,5 @@
 // Schwanenfamilie vor dem Badeplatz: Mutter voraus, fuenf Junge dahinter, der Vater als Letzter. Weicht Booten und Schwimmern aus, gruendelt, schaut herum.
-// Modell data/schwaene.bin aus pc/werkzeug/schwan.py (Zweig hyperreal, Umgebung LEICHT); Verhalten wie im PC-Spiel (spiel/schwan.blood)
+// Modell data/schwaene.bin aus pc/werkzeug/schwan.py (Umgebung LEICHT); Verhalten wie im PC-Spiel (pc/spiel/schwan.blood)
 import * as THREE from 'three';
 const N = 7, KN = 18, BR = 37, sm = (a, b, x) => { const t = Math.max(0, Math.min(1, (x-a)/(b-a))); return t*t*(3-2*t); }, winkel = a => Math.atan2(Math.sin(a), Math.cos(a)), MITTE = [-2821.5, 3357.1];
 /** Runde vor der Kiesbucht: am Ufer entlang und weiter draussen zurueck */

@@ -1,0 +1,147 @@
+// Verkehr am See: alle Boote bewegen und fuer dieses Bild aufstellen
+namespace cruiser
+
+const WINDR: f64 = 1.9
+/// ein friedlich fahrendes Boot
+fn Spiel.fahrt(mut s: Spiel, i: u64, dt: f64) {
+    let b = s.flotte.liste[i]
+    let ww = min(1.0, s.e.wind * 1.6 + 0.05)
+    b.n -= dt
+    if b.n < 0.0 { b.n = 1.1 + b.p * 0.1
+        let gr: f64 = if TYP[b.typ].gross { 2.0 } else { 1.0 }
+        let vor = (if b.spur { 190.0 } else if b.segel { 160.0 } else { 45.0 }) * gr
+        let r: f64 = 0.0
+        if s.voraus(b, 0.0, vor) > b.tief { r = (if s.voraus(b, 0.9, vor) < s.voraus(b, -0.9, vor) { 1.0 } else { -1.0 }) * (if b.spur { 0.28 } else { 0.14 }) / gr }
+        else if b.spur { r = sin(s.T * 0.05 + b.p * 3.0) * 0.05 / gr }
+        let dx = s.b.x - b.x
+        let dz = s.b.z - b.z
+        if hypot(dx, dz) < 70.0 * gr && cos(b.th) * dx - sin(b.th) * dz > 0.0 { r = (if -sin(b.th) * dx - cos(b.th) * dz > 0.0 { -1.0 } else { 1.0 }) * 0.3 / gr }
+        b.r = r }
+    b.th += b.r * dt
+    b.v = b.v0 * (if b.segel { ww } else { 1.0 }) * (if b.hp < 0.4 { 0.35 } else { 1.0 })
+    b.x += cos(b.th) * b.v * dt
+    b.z -= sin(b.th) * b.v * dt
+    s.flotte.liste[i] = b
+}
+fn Spiel.voraus(s: Spiel, b: Fb, d: f64, vor: f64) -> f64 { s.welt.hoehe(b.x + cos(b.th + d) * vor, b.z - sin(b.th + d) * vor) }
+/// nach einem Stoss treiben und wippen
+fn Spiel.treiben(mut s: Spiel, i: u64, dt: f64) {
+    let b = s.flotte.liste[i]
+    if b.px != 0.0 || b.pz != 0.0 { let f = exp(-dt * 1.3)
+        let X = b.x + b.px * dt
+        let Z = b.z + b.pz * dt
+        if s.welt.hoehe(X, Z) > -0.35 || s.welt.steg_ab(X, Z) < 1.1 { b.px = 0.0
+            b.pz = 0.0 }
+        else if b.boje { b.ox += b.px * dt
+            b.oz += b.pz * dt }
+        else { b.x = X
+            b.z = Z }
+        b.th += b.pr * dt
+        b.px *= f
+        b.pz *= f
+        b.pr *= f
+        if abs(b.px) + abs(b.pz) < 0.02 { b.px = 0.0
+            b.pz = 0.0
+            b.pr = 0.0 } }
+    if b.wippe > 0.0 { b.wippe *= exp(-dt * 1.1)
+        if b.wippe < 0.01 { b.wippe = 0.0 } }
+    s.flotte.liste[i] = b
+}
+pub fn Spiel.verkehr(mut s: Spiel, dt: f64) needs { G, W, Ton } {
+    let T = s.T
+    let mitte = s.mitte()
+    let v0 = s.kam.vor()
+    let dir = v3(v0.x, 0.0, v0.z).norm()
+    let C = s.kam.ort
+    s.flotte.leere(mitte, C)
+    if !s.flotte.da { return }
+    let ww = min(1.0, s.e.wind * 1.6 + 0.05)
+    let k = 0.012 + 0.045 * s.e.wind
+    let weit: f64 = if s.mobil { 1100.0 } else { 2600.0 }
+    for i in 0..s.flotte.liste.len() {
+        if s.flotte.liste[i].weg { continue }
+        if s.flotte.liste[i].ki { if s.gta.an { s.gta_ki(i, dt) } }
+        else if s.flotte.liste[i].sinkt > 0.0 { s.flotte.liste[i].sinkt += dt
+            if s.flotte.liste[i].sinkt > 15.0 && hypot(s.flotte.liste[i].x - C.x, s.flotte.liste[i].z - C.z) > 260.0 { s.flotte.erneuern(i, s.welt) } }
+        else if s.flotte.liste[i].fahrt { s.fahrt(i, dt) }
+        else if s.flotte.liste[i].boje { let b = s.flotte.liste[i]
+            b.th = 1.1 + 0.25 * sin(T * 0.06 + b.p)
+            let d: f64 = if b.typ == T_SEGELBOOT { 4.6 } else { 3.7 }
+            b.ox *= exp(-dt * 0.25)
+            b.oz *= exp(-dt * 0.25)
+            b.x = b.bx - cos(b.th) * d * b.g + b.ox
+            b.z = b.bz + sin(b.th) * d * b.g + b.oz
+            s.flotte.liste[i] = b }
+        if s.flotte.liste[i].px != 0.0 || s.flotte.liste[i].pz != 0.0 || s.flotte.liste[i].wippe > 0.0 { s.treiben(i, dt) }
+        let b = s.flotte.liste[i]
+        if b.weg { continue }
+        let dx = b.x - C.x
+        let dz = b.z - C.z
+        let d = hypot(dx, dz)
+        let Y = TYP[b.typ]
+        if d > (if b.typ == T_SEGELBOOT || Y.gross { 6000.0 } else { weit }) || (d > 60.0 && dx * dir.x + dz * dir.z < -0.15 * d) { continue }
+        let y = (if d < 350.0 { s.see.hoehe(b.x, b.z, T) * (if Y.gross { 0.15 } else { 0.7 }) } else { 0.0 }) + b.hy
+        let sei: f64 = if !b.segel { 0.0 } else if sin(b.th - WINDR) > 0.0 { 1.0 } else { -1.0 }
+        let gr: f64 = if Y.gross { 0.12 } else { 1.0 }
+        let grund = if b.nick > -50.0 { b.nick } else if b.spur && !Y.gross { 0.055 } else { 0.0 }
+        let nick = k * 0.5 * sin(T * 1.1 + b.p * 2.0) * gr + grund + b.wippe * 0.22 * sin(T * 6.0 + b.p)
+        let roll = sei * (0.05 + 0.13 * ww) * (if b.typ == T_KATAMARAN { 1.3 } else { 1.0 }) + k * sin(T * 1.5 + b.p) * gr - (if b.spur { b.r * 0.4 * gr } else { 0.0 }) + b.wippe * 0.38 * sin(T * 4.6 + b.p * 3.0)
+        let si = min(1.0, b.sinkt / 11.0)
+        if si >= 1.0 { continue }
+        let M = boot_m(b.x, y - (if b.spur && !Y.gross { 0.09 } else { 0.06 }) - si * si * 3.4, b.z, b.th, nick - si * (if b.p > 3.0 { 0.85 } else { -0.7 }), roll + si * 0.5, b.g)
+        let fern = d > s.flotte.nah_b * (if Y.gross { 1.6 } else { 1.0 })
+        s.flotte.boot_dazu(if fern { s.flotte.fern[b.typ] } else { s.flotte.nah[b.typ] }, M, b)
+        if b.typ == T_SEGELBOOT { if !b.segel { s.flotte.boot_dazu(s.flotte.persenning, M, b) }
+            else { s.flotte.dazu1(s.flotte.segel, M.mal(m4trs(V3 {}, Q {}, v3(1.0, 1.0, sei)))) } }
+        if d < 300.0 { let P = Y.sitz
+            let ab: f64 = if Y.steht { 0.0 } else { 0.9675 }
+            if b.fahrer.da { s.flotte.auf(M, if Y.steht { 2 } else { 4 }, P[0], P[2] - ab, -P[1], if b.typ == T_WINDSURFER { 0.5 } else { 0.0 }, b.fahrer) }
+            if b.gast.da && Y.mit_gast { s.flotte.auf(M, 4, Y.gast[0], Y.gast[2] - 0.9675, -Y.gast[1], 0.0, b.gast) }
+            if b.ruderer.da { s.flotte.auf(M, 4, -0.37, 0.33 - 0.9675, 0.0, PI, b.ruderer) }
+            if b.typ == T_SUP { s.flotte.boot_dazu(s.flotte.paddel, M.mal(m4tq(v3(0.28, 1.05, -0.32), qz(0.25 * sin(T * 2.2 + b.p)))), b) } }
+    }
+    // Leute im Wasser: erst im Flug, dann winkend
+    let j: u64 = 0
+    while j < s.flotte.leute.len() {
+        let m = s.flotte.leute[j]
+        m.t += dt
+        if m.t >= m.L { let _ = try s.flotte.leute.remove(j)
+            continue }
+        if !m.nass { m.vy -= 9.81 * dt
+            m.x += m.vx * dt
+            m.y += m.vy * dt
+            m.z += m.vz * dt
+            m.w += m.dw * dt
+            if m.y < -0.2 { m.nass = true
+                m.w = 0.0
+                s.fx.spritzer(m.x, 0.1, m.z, 1.4)
+                s.klang(1, m.x, m.z, 1.0) } }
+        else { m.y = s.see.hoehe(m.x, m.z, T) - 1.32 + 0.10 * sin(m.t * 3.1 + m.p)
+            m.th += 0.3 * dt }
+        s.flotte.leute[j] = m
+        j += 1
+        if hypot(m.x - C.x, m.z - C.z) < 260.0 {
+            let q = if m.nass { qyzx(0.12 * sin(m.t * 4.0), m.th, 0.12 * sin(m.t * 5.0 + 1.0)) } else { qyzx(m.w, m.th, m.w * 0.6) }
+            let M = m4trs(v3(m.x, m.y + (if m.nass { 0.0 } else { 0.9 }), m.z), q, v3(m.m.g, m.m.g, m.m.g))
+            if !m.nass { M = M.mal(m4ort(0.0, -0.9, 0.0)) }
+            s.flotte.dazu(s.flotte.gs[wer_ist(m.m) * 6 + 2], M, m.m.hemd, m.m.haar, m.m.hose, [0.0; 4], 0.0) }
+    }
+    // das gekaperte Boot des Spielers
+    if s.b.typ != 0 && !s.b.weg { let k = s.flotte.nah[s.b.typ]
+        s.flotte.dazu(k, m4tq(v3(s.b.x, s.b.y, s.b.z), s.boot_q()), s.b.rumpf, s.b.plane, -1.0, s.b.beule, s.b.russ) }
+    if s.gta.an { s.gta_zeichne() }
+    for (x, z) in s.flotte.bojen { if abs(x - C.x) < 700.0 && abs(z - C.z) < 700.0 { let k = s.flotte.boje
+        s.flotte.dazu1(k, m4ort(x, 0.0, z)) } }
+    for q in s.flotte.inseln { if hypot(q[0] - C.x, q[1] - C.z) < weit * 0.5 { let k2 = s.flotte.insel
+        s.flotte.dazu1(k2, boot_m(q[0], s.see.hoehe(q[0], q[1], T) * 0.5 - 0.06, q[1], q[2], k * 0.5 * sin(T + q[0]), k * 0.5 * sin(T * 1.2 + q[1]), 1.0)) } }
+    s.schwaene(dt)
+    let db = hypot(BAR_X - C.x, BAR_Z - C.z)
+    if db < 3500.0 { let M = boot_m(BAR_X, 0.02 * sin(T * 0.9), BAR_Z, BAR_TH + 0.04 * sin(T * 0.05), 0.006 * sin(T * 0.8) * (0.4 + s.e.wind), 0.009 * sin(T * 1.05) * (0.4 + s.e.wind), 1.0)
+        s.flotte.dazu1(s.flotte.bar, M)
+        s.flotte.dazu1(s.flotte.bar_glas, M)
+        if db < 420.0 { for g in s.flotte.gaeste { s.flotte.auf(M, if g.steht { 2 } else { 0 }, g.x, g.y, g.z, g.th, g.m) } } }
+    let ds = hypot(-2680.0 - C.x, -4850.0 - C.z)
+    if ds < 9000.0 { s.flotte.dazu1(if ds < (if s.mobil { 260.0 } else { 600.0 }) { s.flotte.schloss } else { s.flotte.schloss_f }, m4ort(-2680.0, 0.0, -4850.0)) }
+    s.flotte.lade()
+    s.flotte.spuren_update(s.see, T)
+}

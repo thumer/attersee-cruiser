@@ -1,0 +1,1387 @@
+// GTA-Modus "Grand Theft Attersee": Verkehr mit Rollen, Mollis, Kapern, Fahndung, Auftraege, Schanzen, Kisten
+namespace cruiser
+
+pub const WERFER: u64 = 1
+pub const RAMM: u64 = 2
+pub const RASER: u64 = 3
+pub const PARTY: u64 = 4
+pub const POLIZEI: u64 = 5
+@derive(Copy)
+pub struct Molli { x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64, von: u64, t: f64 = 0.0, w: f64 = 0.0 }
+@derive(Copy)
+pub struct Kiste { x: f64, z: f64, th: f64, art: u64 }
+@derive(Copy)
+pub struct Rampe { x: f64, z: f64, th: f64, zu: bool = false }
+/// Sprechblase an einem Boot (boot) oder einem Schwimmer (wer)
+@derive(Copy)
+pub struct Blase { e: u64, boot: u64 = NIX, wer: u64 = 0, bis: f64 }
+/// art: 0 Bier, 1 versenken, 2 klauen, 3 springen, 4 Polizei, 5 Rennen, 6 kapern lernen
+pub struct Auftrag { da: bool = false, art: u64 = 0, n: u64 = 0, zeit: f64 = -1.0, uhr: bool = false, text: str = "", ziel: bool = false, x: f64 = 0.0, z: f64 = 0.0, w: f64 = 0.0, b: u64 = NIX, typ: u64 = 0, hat: bool = false, nah: u64 = 2 }
+pub struct Enterung { da: bool = false, b: u64 = 0, t: f64 = 0.0, von: V3 = V3 {}, boot: bool = false, seite: f64 = 1.0, w: f64 = 1.0, fahrer: Mensch = Mensch {}, gelandet: bool = false, opfer: u64 = 0, op: V3 = V3 {}, oth: f64 = 0.0, kipp: f64 = 0.0, kp: V3 = V3 {}, kp_da: bool = false, p: V3 = V3 {}, th: f64 = 0.0 }
+pub struct Gta { an: bool = false, zeit: f64 = 1.0, leben: f64 = 100.0, geld: f64 = 0.0, fahnd: f64 = 0.0, mollis: u64 = 10, t: f64 = 0.0, wurf_t: f64 = 9.0, wurf_z: u64 = NIX, los: bool = true, w: Vec<Molli>, pf: Vec<(f64, f64, f64)>, kisten: Vec<Kiste>, rampen: Vec<Rampe>, boote: Vec<u64>, blasen: Vec<Blase>,
+    ruhe: f64 = 0.0, rausch: f64 = 0.0, combo: u64 = 0, combo_t: f64 = 0.0, ruhig: f64 = 0.0, turbo_t: f64 = 0.0, tot: bool = false, sz: Enterung = Enterung {}, a: Auftrag = Auftrag {}, auftrag_t: f64 = 4.0, letzter: u64 = 5, kann: bool = false,
+    eigen: u64 = NIX, knall: f64 = 0.0, ohne: f64 = 0.0, fest: f64 = 0.0, pol_nah: f64 = 1e9, sicht: bool = false, pol_t: f64 = 0.0, ang_t: f64 = 0.0, sammel_t: f64 = 0.0, nach_t: f64 = 0.0, hud_t: f64 = 0.0, kanone_t: f64 = 0.0,
+    kd: f64 = 0.0, letzt_k: u64 = NIX, letzt_kt: f64 = -9.0, blitz: f64 = 0.0, licht: V3 = V3 {}, licht_st: f64 = 0.0, hinweis: str = "", sender: u64 = 0, stumm: bool = false,
+    gross_bis: f64 = 0.0, gross_gelb: bool = false, radio_bis: f64 = 0.0, glut_bis: f64 = 0.0, kapern_t: str = "", feuer: f64 = 1e9, atti: Atti, p_saeule: u32 = 0, l_saeule: [i32; 2] = [0; 2] }
+
+const S_DROH: [str; 9] = ["Schleich di!", "I zünd di an!", "Des is MEI See!", "Hosd du an Führerschein?", "Da hast a Hitz!", "Pass auf, heiß!", "Zipfelklatscher!", "Weg da, i hob Vorrang!", "Fang!"]
+const S_RUMMS: [str; 7] = ["Heast!", "Mei Lack!", "Bist deppert?", "Oida!", "Des zahlst!", "Augen auf!", "Kruzifix!"]
+const S_RAUS: [str; 7] = ["Heast, des is mei Boot!", "I kann ned schwimmen!", "Mei Handy!", "Mei Leberkäs!", "Hilfe, a Pirat!", "I ruf mein Anwalt!", "Kalt! Kalt! Kalt!"]
+const S_NASS: [str; 5] = ["Is des kalt!", "Hilfe!", "Wo is mei Semmel?", "I klag di!", "Blub."]
+const S_POLIZEI: [str; 4] = ["Seepolizei! Anhalten!", "Rechts ranfahren!", "Das wird teuer!", "Ausweis und Badehose, bitte!"]
+const S_PARTY: [str; 4] = ["Servus!", "Prost!", "Kumm eini!", "Oans, zwoa, gsuffa!"]
+const S_HUPE: [str; 3] = ["Jo jo, is scho recht!", "Selber!", "Hup di selber!"]
+const SENDER: [(str, str); 6] = [("Radio aus", ""), ("Radio Vöcklabeach", "Synthwave vom Nordufer"), ("Zupf FM", "Volksmusik auf Koffein"), ("Bass Attergau", "Tiefer als der See"), ("Seegras Sound", "Reggae zum Treibenlassen"), ("Höllengebirge Metal", "Lauter als dein Motor")]
+
+const SAEULE_VS: str = r#"
+uniform vec4 uO; out float vY; void main(){ int s = gl_VertexID/6, k = gl_VertexID%6; float o = k == 1 || k == 2 || k == 4 ? 1. : 0., w = (float(s)+(k == 0 || k == 1 || k == 3 ? 0. : 1.))/28.*6.2831853; vY = o*60.; gl_Position = REL(uO.xyz+vec3(sin(w)*3.*uO.w, vY, cos(w)*3.*uO.w)); }
+"#
+const SAEULE_FS: str = r#"
+uniform float uZeit; in float vY; void main(){ float a = pow(1.-vY/60., 2.5)*(.55+.45*sin(vY*1.4-uZeit*4.)); gl_FragColor = vec4(vec3(1., .72, .10)*a*.9, 1.); }
+"#
+pub fn gta_neu() -> Gta needs { G } { let g = Gta { w: [], pf: [], kisten: [], rampen: [], boote: [], blasen: [], atti: atti_neu() }
+    g.p_saeule = shader("", [SAEULE_VS], [SAEULE_FS])
+    g }
+pub fn Gta.verdrahte(mut g: Gta) needs { G } { verdrahte(g.p_saeule)
+    g.l_saeule = [G.ort(g.p_saeule, "uO"), G.ort(g.p_saeule, "uZeit")] }
+fn wahl9(a: [f64]) -> f64 needs { W } { a[min(zz() * a.len().to_f64(), a.len().to_f64() - 1.0).to_u64()] }
+fn wahlu(a: [u64]) -> u64 needs { W } { a[min(zz() * a.len().to_f64(), a.len().to_f64() - 1.0).to_u64()] }
+fn mensch_w() -> Mensch needs { W } { Mensch { da: true, hemd: wahl9(F_HEMD), haar: wahl9(F_HAAR), hose: wahl9(F_HOSE), g: 0.94 + zz() * 0.12 } }
+pub fn Gta.sterne(g: Gta) -> u64 { min(5.0, floor(g.fahnd + 0.001)).to_u64() }
+/// Ort des Spielers
+pub fn Spiel.ich(s: Spiel) -> (f64, f64) { if s.f.modus == 0 { (s.b.x, s.b.z) } else { (s.f.x, s.f.z) } }
+fn Spiel.fern(s: Spiel, i: u64) -> f64 { let (x, z) = s.ich()
+    hypot(s.flotte.liste[i].x - x, s.flotte.liste[i].z - z) }
+
+// ---------- Anfang und Ende
+pub fn Spiel.gta_los(mut s: Spiel) needs { G, W, Ton } {
+    let g = Gta { an: true, w: [], pf: [], kisten: [], rampen: [], boote: [], blasen: [], atti: s.gta.atti.frisch(), p_saeule: s.gta.p_saeule, l_saeule: s.gta.l_saeule, kann: s.flags & 8 != 0 }
+    s.gta = move g
+    s.fahrzeug(0)
+    s.b.gas = 0.0
+    s.eigen.maske = true
+    let n: u64 = if s.mobil { 20 } else { 40 }
+    for i in 0..n { let t = WILD[i % 30]
+        let b = s.flotte.neu(Fb { typ: t, ki: true, spur: true, g: 1.0 })
+        s.gta.boote.push(b)
+        s.einsetzen(b, if i < 6 { 70.0 + i.to_f64() * 22.0 } else { 130.0 + zz() * 520.0 }) }
+    for i in 0u64..5 { let b = s.flotte.neu(Fb { typ: T_POLIZEI, ki: true, spur: true, weg: true, g: 1.0, rolle: POLIZEI })
+        s.gta.boote.push(b) }
+    s.flotte.spuren_neu()
+    for i in 0u64..10 { s.neue_rampe(if i < 3 { 90.0 + i.to_f64() * 90.0 } else { 200.0 + zz() * 900.0 }) }
+    for i in 0u64..16 { s.neue_kiste(if i < 4 { 40.0 + i.to_f64() * 35.0 } else { 100.0 + zz() * 500.0 }) }
+    s.gta.atti.warte = 100.0 + zz() * 60.0
+    W.versteckt("gta", 0)
+    s.hud()
+    s.gross("Grand Theft Attersee", "Hol dir den See.", 3.2, "start")
+    s.gta_sender(1 + min(zz() * 5.0, 4.9).to_u64())
+}
+pub fn Spiel.gta_stopp(mut s: Spiel) needs { G, W, Ton } {
+    s.gta.an = false
+    s.eigen_zurueck()
+    s.fahrzeug(0)
+    let neu: Vec<Fb> = []
+    for b_ in s.flotte.liste { if b_.ki { continue }
+        let b = b_
+        b.brand = 0.0
+        b.leer = false
+        neu.push(b) }
+    s.flotte.liste = move neu
+    for i in 0..s.flotte.liste.len() { if s.flotte.liste[i].sinkt > 0.0 { s.flotte.erneuern(i, s.welt) } }
+    s.flotte.leute = []
+    s.flotte.spuren = []
+    s.flotte.spuren_neu()
+    s.wecker = []
+    s.b.weg = false
+    s.eigen.maske = false
+    s.gta.atti.da = false
+    s.gta.licht_st = 0.0
+    if s.f.modus == 3 { s.figur_modus(0) }
+    W.versteckt("gta", 1)
+    for k in ["gta", "brennt", "tot"] { W.klasse("body", k, 0) }
+    W.klasse("blende", "zu", 0)
+    W.klasse("pAus", "lockt", 0)
+    W.text("#pTrink b", "Prost")
+    Ton.radio(0)
+}
+pub fn Spiel.gta_pause(mut s: Spiel, p: bool) needs { W, Ton } { W.versteckt("gta", an01(p))
+    s.ton()
+    if !p && s.gta.sender == 0 && !s.gta.stumm { s.gta_sender(1 + min(zz() * 5.0, 4.9).to_u64()) } }
+fn Spiel.gta_sender(mut s: Spiel, k: u64) needs { W, Ton } {
+    s.gta.sender = k % 6
+    s.gta.stumm = s.gta.sender == 0
+    let (n, u) = SENDER[s.gta.sender]
+    W.html("gRadio", "<b>$n</b>$u")
+    W.klasse("gRadio", "an", 1)
+    s.gta.radio_bis = s.uhr + 3.5
+    Ton.radio(s.gta.sender.to_u32())
+}
+
+// ---------- Anzeige
+fn Spiel.hud(mut s: Spiel) needs { W } {
+    let lb = s.gta.leben
+    W.stil("#gLeb i", "transform", "scaleX(${fest(max(0.0, lb / 100.0), 3)})")
+    W.stil("#gRum i", "transform", "scaleX(${fest(if s.b.weg { 0.0 } else { s.b.hp }, 3)})")
+    W.klasse("gLeb", "knapp", an01(lb < 30.0))
+    W.klasse("gRum", "knapp", an01(s.b.hp < 0.3))
+    let st = s.gta.sterne()
+    for i in 0u64..5 { W.klasse("#gSterne svg:nth-child(${i + 1})", "an", an01(i < st)) }
+    W.klasse("gSterne", "flucht", an01(st > 0 && !s.gta.sicht))
+    W.text("gGeld", "${tausend(s.gta.geld)} €")
+    W.text("#pTrink b", "Molli ${s.gta.mollis}")
+    W.text("gMolli", "Molli ${s.gta.mollis}")
+    let t = if s.gta.a.da { s.gta.a.text.clone() } else { "" }
+    if s.gta.a.da && s.gta.a.uhr { let r = max(0.0, s.gta.a.zeit)
+        let k = std.f64.ceil(r).to_u64()
+        t.push("  ${k / 60}:${zwei(k % 60)}") }
+    W.text("gAuf", t)
+    W.klasse("body", "brennt", an01(s.f.modus == 0 && s.b.brand > 0.0))
+}
+pub fn Spiel.gross(mut s: Spiel, t: str, u: str, sek: f64, art: str) needs { W } {
+    W.text("#gGross b", t)
+    W.text("#gGross span", u)
+    W.attr("gGross", "class", "gross an $art")
+    s.gta.gross_gelb = art == "gelb"
+    s.gta.gross_bis = s.uhr + sek }
+fn Spiel.euro(mut s: Spiel, n: f64, t: str) needs { W, Ton } {
+    s.gta.geld = max(0.0, s.gta.geld + n)
+    if t != "" { s.melde("$t  ${if n > 0.0 { "+" } else { "−" }}${fest(abs(n), 0)} €") }
+    if n > 0.0 { s.klang0(6, 0.5) } }
+fn Spiel.sag(mut s: Spiel, i: u64, t: str, L: f64) needs { W, Ton } {
+    if s.flotte.liste[i].stumm_t > s.gta.t { return }
+    s.flotte.liste[i].stumm_t = s.gta.t + 3.5
+    if s.blase(i, 0, t, L) { s.klang(16, s.flotte.liste[i].x, s.flotte.liste[i].z, 0.9) } }
+fn Spiel.blase(mut s: Spiel, i: u64, wer: u64, t: str, L: f64) -> bool needs { W } {
+    let frei: [bool; 4] = [true; 4]
+    for q in s.gta.blasen { frei[q.e] = false }
+    for e in 0u64..4 { if frei[e] { W.text("gB$e", t)
+        s.gta.blasen.push(Blase { e, boot: i, wer, bis: s.gta.t + L })
+        return true } }
+    false }
+/// Punkt der Welt am Bildschirm in CSS-Pixeln
+fn Spiel.schirm(s: Spiel, x: f64, y: f64, z: f64) -> (bool, f64, f64) {
+    let v = s.kam.q.konj().dreh(v3(x, y, z).minus(s.kam.ort))
+    if v.z > -s.kam.nah { return (false, 0.0, 0.0) }
+    let ty = std.f64.tan(s.kam.fov * PI / 360.0)
+    (true, (v.x / -v.z / (ty * s.kam.seite) * 0.5 + 0.5) * s.cw, (-v.y / -v.z / ty * 0.5 + 0.5) * s.ch)
+}
+
+// ---------- Fahrzeug
+fn Spiel.fahrzeug(mut s: Spiel, typ: u64) {
+    let Y = TYP[typ]
+    s.b.typ = typ
+    s.b.L = Y.L
+    s.b.B = Y.B
+    s.b.ark = s.gta.an
+    s.b.ark_v = max(if typ == 0 { 26.0 } else { Y.v * (if Y.v < 12.0 { 1.35 } else { 0.92 }) }, 11.0)
+    s.b.wendig = Y.wendig
+    s.corona.an = typ == 0 && !s.e.plane
+}
+fn Spiel.eigen_zurueck(mut s: Spiel) { if s.gta.eigen != NIX { s.flotte.liste[s.gta.eigen].typ = T_MOTORBOOT
+    s.gta.eigen = NIX } }
+
+// ---------- Fahndung und Leben
+fn Spiel.fahnde(mut s: Spiel, x: f64) needs { W, Ton } { let a = s.gta.sterne()
+    s.gta.fahnd = min(5.6, s.gta.fahnd + x)
+    if s.gta.sterne() > a { s.klang0(8, 0.8)
+        if a == 0 { s.melde("Die Seepolizei sucht dich.") } } }
+fn Spiel.verletzt(mut s: Spiel, n: f64, woher: str) needs { G, W, Ton } {
+    if s.gta.tot || s.gta.sz.da { return }
+    s.gta.leben -= n
+    s.gta.ruhe = 0.0
+    W.stil("gGlut", "opacity", fest(min(0.9, 0.35 + n / 40.0), 2))
+    s.gta.glut_bis = s.uhr + 0.22
+    if s.gta.leben <= 0.0 { s.gta_ende("Baden gegangen", woher, false) } }
+fn Spiel.gta_ende(mut s: Spiel, t: str, u: str, haft: bool) needs { G, W, Ton } {
+    if s.gta.tot { return }
+    s.gta.tot = true
+    s.gta.zeit = 0.28
+    s.klang0(10, 1.0)
+    W.klasse("body", "tot", 1)
+    s.gross(t, u, 4.6, if haft { "blau" } else { "rot" })
+    s.auftrag_weg()
+    s.spaeter(3.0, U_BLENDE, 0.0, 0.0)
+    s.spaeter(4.4, U_NEUSTART, if haft { 1.0 } else { 0.0 }, 0.0) }
+pub fn Spiel.gta_neustart(mut s: Spiel, haft: bool) needs { G, W, Ton } {
+    if !s.gta.an { return }
+    let ab = floor(s.gta.geld * (if haft { 0.2 } else { 0.1 }) + 0.5)
+    s.gta.geld -= ab
+    s.neues_boot(true)
+    s.gta.leben = 100.0
+    s.gta.fahnd = 0.0
+    if s.gta.mollis < 6 { s.gta.mollis = 6 }
+    s.gta.zeit = 1.0
+    s.gta.tot = false
+    for k in 0..s.gta.boote.len() { let i = s.gta.boote[k]
+        if s.flotte.liste[i].rolle == POLIZEI { s.flotte.liste[i].weg = true } else if s.fern(i) < 60.0 { s.einsetzen(i, 200.0 + zz() * 200.0) } }
+    W.klasse("body", "tot", 0)
+    W.klasse("blende", "zu", 0)
+    s.melde(if ab > 0.0 { "${if haft { "Strafe bezahlt" } else { "Spitalskosten" }}: ${fest(ab, 0)} €" } else { "Neuer Versuch." })
+}
+fn Spiel.neues_boot(mut s: Spiel, bar: bool) needs { G, W } {
+    s.gta.sz = Enterung {}
+    s.eigen_zurueck()
+    s.fahrzeug(0)
+    s.b.weg = false
+    s.gta.knall = 0.0
+    s.repariere()
+    if s.f.modus != 0 { s.figur_modus(0) }
+    if bar { s.ort(BAR_X + 59.0, BAR_Z + 81.0, 2.34) } }
+
+// ---------- Verkehr
+/// Boot i im Abstand d neu ins Rennen schicken
+fn Spiel.einsetzen(mut s: Spiel, i: u64, d: f64) needs { W } {
+    let (px, pz) = s.ich()
+    let b = s.flotte.liste[i]
+    b.weg = false
+    b.sinkt = 0.0
+    b.hp = 1.0
+    b.brand = 0.0
+    b.russ = 0.0
+    b.beule = [0.0; 4]
+    b.leer = false
+    b.hy = 0.0
+    b.vy = 0.0
+    b.px = 0.0
+    b.pz = 0.0
+    b.v = 5.0
+    let da = false
+    for k in 0u64..40 { let a = if abs(s.b.U) > 6.0 && k < 25 { -s.b.th + zm() * 2.4 } else { zz() * ZPI }
+        let x = px + cos(a) * d
+        let z = pz + sin(a) * d
+        if s.welt.hoehe(x, z) < -4.0 && s.welt.steg_ab(x, z) > 14.0 && hypot(x - BAR_X, z - BAR_Z) > 40.0 { b.x = x
+            b.z = z
+            b.th = zz() * ZPI
+            da = true
+            break } }
+    if !da { b.weg = true
+        b.wieder = s.gta.t + 4.0 }
+    if b.rolle == POLIZEI { b.rumpf = 465994.0
+        b.fahrer = Mensch { da: true, hemd: 662074.0, haar: wahl9(F_HAAR), hose: 1053724.0, g: 0.94 + zz() * 0.12 }
+        b.gast = b.fahrer }
+    else { b.typ = wahlu(WILD)
+        b.rumpf = wahl9(F_LACK)
+        b.plane = wahl9(F_LACK)
+        b.fahrer = mensch_w()
+        b.gast = Mensch {}
+        b.ruderer = Mensch {}
+        if TYP[b.typ].mit_gast && zz() < 0.6 { b.gast = mensch_w() }
+        let q = zz()
+        b.rolle = if b.typ == T_DISCO { PARTY } else if q < 0.38 { WERFER } else if q < 0.56 { RAMM } else { RASER }
+        b.tempo = 0.55 + zz() * 0.4
+        b.mut_ = 3.0 + zz() * 5.0
+        b.wurf_t = s.gta.t + 4.0 + zz() * 5.0
+        b.ziel_t = 0.0 }
+    s.flotte.liste[i] = b
+}
+/// Hoehe des Grunds voraus; Steg und Bar gelten als Land
+fn Spiel.ufer_vor(s: Spiel, b: Fb, a: f64, vor: f64) -> f64 { let x = b.x + cos(b.th + a) * vor
+    let z = b.z - sin(b.th + a) * vor
+    if s.welt.steg_ab(x, z) < 7.0 || hypot(x - BAR_X, z - BAR_Z) < 16.0 { 9.0 } else { s.welt.hoehe(x, z) } }
+pub fn Spiel.gta_ki(mut s: Spiel, i: u64, dt: f64) needs { G, W, Ton } {
+    let (px, pz) = s.ich()
+    let b = s.flotte.liste[i]
+    let dx = px - b.x
+    let dz = pz - b.z
+    let d = hypot(dx, dz)
+    let t = s.gta.t
+    if s.gta.sz.da && s.gta.sz.b == i { b.v *= exp(-dt * 1.6)
+        b.x += cos(b.th) * b.v * dt
+        b.z -= sin(b.th) * b.v * dt
+        s.flotte.liste[i] = b
+        return }
+    if b.sinkt > 0.0 { s.flotte.liste[i].sinkt += dt
+        let q = b.sinkt + dt
+        if q < 7.0 && d < 350.0 { if q < 4.0 { s.fx.brand(dt, b.x, 0.3, b.z, 0.9 * (1.0 - q / 4.0), 0.0, 0.0, 1.0) } else if zz() < dt * 5.0 { s.fx.rauch(b.x, 0.3, b.z, 0.06, 0.8, 0.0, 0.0) } }
+        if q > 12.0 { if i == s.gta.eigen || b.rolle == POLIZEI { s.flotte.liste[i].weg = true } else { s.einsetzen(i, 300.0 + zz() * 300.0) } }
+        return }
+    if b.brand > 0.0 { s.brennt(i, dt, d)
+        if s.flotte.liste[i].sinkt > 0.0 { return }
+        b = s.flotte.liste[i] }
+    let st = s.gta.sterne()
+    if d > 800.0 && i != s.gta.eigen { if b.rolle == POLIZEI && st == 0 { s.flotte.liste[i].weg = true } else { s.einsetzen(i, 330.0 + zz() * 250.0) }
+        return }
+    let Y = TYP[b.typ]
+    let vm = max(9.0, Y.v * (if Y.v < 12.0 { 1.2 } else { 1.0 }))
+    let will = b.th
+    let v = vm * b.tempo
+    let treibt = b.leer || !b.fahrer.da
+    if treibt { v = 0.0 } else {
+        let cd = atan2(-dz, dx)
+        let bU = s.b.U
+        let vx = cos(s.b.th) * bU
+        let vz_ = -sin(s.b.th) * bU
+        if b.rolle == POLIZEI { if st > 0 { let l = min(1.6, d / 30.0)
+                will = atan2(-(dz + vz_ * l), dx + vx * l)
+                v = min(vm * 1.12, 12.0 + d * 0.5 + abs(bU))
+                if d < 60.0 && zz() < dt * 0.12 { s.sag(i, einer(S_POLIZEI), 2.4) } }
+            else { will = cd + PI
+                v = vm
+                if d > 420.0 { s.flotte.liste[i].weg = true
+                    return } } }
+        else if b.rolle == WERFER && b.aktiv {
+            if d > 32.0 { let l = min(1.4, d / 35.0)
+                will = atan2(-(dz + vz_ * l), dx + vx * l)
+                v = min(vm * 1.1, 10.0 + abs(bU) + d * 0.25) }
+            else { will = if abs(bU) > 5.0 { s.b.th + (if wdiff(cd - s.b.th) > 0.0 { -0.12 } else { 0.12 }) } else { cd + 1.45 * (if b.p > 3.0 { 1.0 } else { -1.0 }) }
+                v = max(7.0, min(vm * 1.1, abs(bU) * 1.02)) }
+            if t > b.wurf_t && d < 58.0 && d > 5.0 && !s.gta.sz.da && !s.gta.tot && s.gta.ruhig <= 0.0 { b.wurf_t = t + b.mut_ * (if st > 2 { 0.7 } else { 1.0 })
+                s.wirf(i, px, pz, d)
+                if zz() < 0.5 { s.sag(i, einer(S_DROH), 2.4) } } }
+        else if b.rolle == RAMM && b.aktiv { let l = min(1.5, d / 28.0)
+            will = atan2(-(dz + vz_ * l), dx + vx * l)
+            v = vm * 1.05
+            if d < 12.0 { b.pause_t = t + 3.0 }
+            if b.pause_t > t { will = b.th + 0.4 * sin(b.p * 9.0)
+                v = vm * 0.9 } }
+        else { b.ziel_t -= dt
+            if b.ziel_t < 0.0 { b.ziel_t = 3.0 + zz() * 5.0
+                b.ziel = if zz() < 0.35 { cd + zm() * 0.8 } else { b.th + zm() * 2.2 } }
+            will = if b.ziel < -90.0 { b.th } else { b.ziel }
+            if b.rolle == PARTY { v = 4.0
+                if d < 40.0 && zz() < dt * 0.15 { s.sag(i, einer(S_PARTY), 2.4) } }
+            if b.panik > t { will = cd + PI
+                v = vm } }
+        // Ufer voraus?
+        b.sicht -= dt
+        if b.sicht < 0.0 { b.sicht = 0.18 + zz() * 0.14
+            let vor = 22.0 + b.v * 1.7
+            b.aus = 0.0
+            if s.ufer_vor(b, 0.0, vor) > -2.2 { let l = s.ufer_vor(b, 0.8, vor)
+                let r = s.ufer_vor(b, -0.8, vor)
+                b.aus = if min(l, r) > -2.0 { 3.0 } else if l < r { 1.6 } else { -1.6 } } }
+        if b.aus != 0.0 { will = b.th + b.aus
+            v = if abs(b.aus) > 2.0 { 5.0 } else { min(v, 13.0) } }
+        b.stumm_t = s.flotte.liste[i].stumm_t
+    }
+    let dreh = klemm(wdiff(will - b.th) * 1.6, -1.0, 1.0) * (1.15 - 0.35 * min(1.0, b.v / 30.0)) * (if b.hy > 0.1 { 0.1 } else { 1.0 })
+    b.r += (dreh - b.r) * min(1.0, dt * 3.0)
+    if treibt { b.r *= 0.96 }
+    b.th += b.r * dt
+    b.v += klemm(v * (if b.hp < 0.3 { 0.6 } else { 1.0 }) - b.v, -9.0 * dt, 9.0 * dt)
+    b.x += cos(b.th) * b.v * dt
+    b.z -= sin(b.th) * b.v * dt
+    b.nick = 0.02 + 0.05 * min(1.0, b.v / 12.0)
+    if d < 700.0 && (b.fahrer.da || b.v > 1.0) { let h = s.welt.hoehe(b.x, b.z)
+        if h > -0.5 { b.x -= cos(b.th) * b.v * dt * 2.0
+            b.z += sin(b.th) * b.v * dt * 2.0
+            b.v *= -0.2
+            b.th += PI * 0.6 * dt * 8.0
+            if h > 0.4 { s.flotte.liste[i] = b
+                if i == s.gta.eigen { s.flotte.liste[i].v = 0.0 } else { s.einsetzen(i, 350.0) }
+                return } } }
+    // Schanzen, Wellenhuepfer
+    let r = s.gta.rampe(b.x, b.z)
+    if r > b.hy { b.vy = min(8.0, max(0.0, (r - b.hy) / max(dt, 0.008)))
+        b.hy = r
+        b.nick = 0.3 }
+    else if b.hy > 0.0 { b.vy -= 10.5 * dt
+        b.hy += b.vy * dt
+        b.nick = max(-0.3, b.vy * 0.05)
+        if b.hy <= 0.0 { b.hy = 0.0
+            b.vy = 0.0
+            if d < 200.0 { s.fx.spritzer(b.x, 0.1, b.z, 1.4)
+                s.klang(1, b.x, b.z, 0.8) } } }
+    b.takt += 1
+    s.flotte.liste[i] = b
+    if (b.takt + (b.p * 9.0).to_u64()) % 3 == 0 && d < 400.0 { s.gedraenge(i, d) }
+}
+/// Boote untereinander
+fn Spiel.gedraenge(mut s: Spiel, i: u64, d: f64) needs { G, W, Ton } {
+    for k in 0..s.gta.boote.len() { let j = s.gta.boote[k]
+        if j == i { continue }
+        let ax = s.flotte.liste[j].x
+        let az = s.flotte.liste[j].z
+        let bx = s.flotte.liste[i].x
+        let bz = s.flotte.liste[i].z
+        if abs(ax - bx) > 9.0 || abs(az - bz) > 9.0 || s.flotte.liste[j].weg || s.flotte.liste[j].sinkt > 0.0 { continue }
+        let b = s.flotte.liste[i]
+        let o = s.flotte.liste[j]
+        let ex = b.x - o.x
+        let ez = b.z - o.z
+        let l = max(1e-6, hypot(ex, ez))
+        let m = (TYP[b.typ].L + TYP[o.typ].L) * 0.30
+        if l >= m { continue }
+        let q = (m - l) / 2.0
+        s.flotte.liste[i].x += ex / l * q
+        s.flotte.liste[i].z += ez / l * q
+        s.flotte.liste[j].x -= ex / l * q
+        s.flotte.liste[j].z -= ez / l * q
+        let rv = hypot(cos(b.th) * b.v - cos(o.th) * o.v, sin(b.th) * b.v - sin(o.th) * o.v)
+        if rv <= 7.0 || s.gta.t <= b.rum_t { continue }
+        s.flotte.liste[i].rum_t = s.gta.t + 1.0
+        s.flotte.liste[j].rum_t = s.gta.t + 1.0
+        let _ = s.flotte.beschaedige(i, rv * 0.010, TYP[b.typ].L * 0.35, 0.5, 0.4)
+        let _ = s.flotte.beschaedige(j, rv * 0.010, 0.0, 0.5, 0.8)
+        if d < 160.0 { s.fx.krach((b.x + o.x) / 2.0, 0.7, (b.z + o.z) / 2.0, 0.0, 0.0, 0.7)
+            s.klang(0, b.x, b.z, 0.7) }
+        for n in [i, j] { let hp = s.flotte.liste[n].hp
+            if hp <= 0.0 { s.explodiere(n, s.flotte.liste[n].letzt_ich > s.gta.t - 14.0) } else if hp < 0.35 && s.flotte.liste[n].brand == 0.0 && zz() < 0.5 { s.flotte.liste[n].brand = 1.0 } }
+        if s.flotte.liste[i].sinkt > 0.0 { return }
+    }
+}
+fn Spiel.brennt(mut s: Spiel, i: u64, dt: f64, d: f64) needs { G, W, Ton } {
+    s.flotte.liste[i].brand += dt
+    s.flotte.liste[i].russ = min(0.95, s.flotte.liste[i].russ + dt * 0.10)
+    s.flotte.liste[i].hp -= dt * (if s.flotte.liste[i].typ == T_WANNE { 0.03 } else { 0.085 })
+    let b = s.flotte.liste[i]
+    if d < 380.0 { s.fx.brand(dt, b.x - cos(b.th) * 0.6, 0.55 + b.hy, b.z + sin(b.th) * 0.6, 0.65 + (1.0 - b.hp) * 0.7, cos(b.th) * b.v, -sin(b.th) * b.v, min(1.5, TYP[b.typ].B * 0.35)) }
+    if b.hp < 0.42 && b.fahrer.da && !b.leer { s.sag(i, einer(S_RAUS), 2.4)
+        s.springt(i, 1.0) }
+    if b.hp <= 0.0 { s.explodiere(i, b.letzt_ich > s.gta.t - 14.0) }
+}
+/// alle an Bord springen ins Wasser
+fn Spiel.springt(mut s: Spiel, i: u64, kraft: f64) needs { G, W, Ton } {
+    let b = s.flotte.liste[i]
+    for m in [b.fahrer, b.gast, b.ruderer] { if !m.da { continue }
+        let w = zz() * ZPI
+        let nr = s.flotte.ueber_bord(m, b.x, 1.1 + b.hy, b.z, cos(w) * 3.0 * kraft + cos(b.th) * b.v * 0.6, (3.5 + zz() * 2.0) * kraft, sin(w) * 3.0 * kraft - sin(b.th) * b.v * 0.6, 26.0)
+        s.klang(15, b.x, b.z, 0.9)
+        if zz() < 0.6 { if s.blase(NIX, nr, einer(S_NASS), 3.0) { s.klang(16, b.x, b.z, 0.9) } } }
+    s.flotte.liste[i].fahrer.da = false
+    s.flotte.liste[i].gast.da = false
+    s.flotte.liste[i].ruderer.da = false
+    s.flotte.liste[i].leer = true
+}
+fn Spiel.explodiere(mut s: Spiel, i: u64, ich: bool) needs { G, W, Ton } {
+    if s.flotte.liste[i].sinkt > 0.0 { return }
+    s.springt(i, 1.8)
+    s.flotte.liste[i].hp = 0.0
+    s.flotte.liste[i].russ = 1.0
+    s.flotte.liste[i].brand = 0.0
+    s.flotte.liste[i].sinkt = 0.01
+    let b = s.flotte.liste[i]
+    let (px, pz) = s.ich()
+    let d = hypot(b.x - px, b.z - pz)
+    if d < 500.0 { s.fx.explosion(b.x, 0.4, b.z, if TYP[b.typ].L > 9.0 { 1.6 } else { 1.0 })
+        s.klang(2, b.x, b.z, 1.7)
+        if d < 60.0 { s.k.ruettel = min(1.4, 14.0 / (d + 8.0)) }
+        s.gta.blitz = 1.0
+        s.gta.licht = v3(b.x, 3.0, b.z) }
+    if d < 11.0 && !s.gta.sz.da { if s.f.modus == 0 { s.schaden((11.0 - d) * 0.022, b.x, b.z) }
+        s.verletzt((11.0 - d) * 2.2, "Zu nah am Feuerwerk.") }
+    for j in 0..s.flotte.liste.len() { let o = s.flotte.liste[j]
+        if j == i || o.sinkt > 0.0 || o.weg || hypot(o.x - b.x, o.z - b.z) >= 9.0 { continue }
+        s.flotte.liste[j].letzt_ich = b.letzt_ich
+        let _ = s.flotte.beschaedige(j, 0.35, 0.0, 0.5, 0.8)
+        if o.ki { if o.brand == 0.0 { s.flotte.liste[j].brand = 0.01 } } else { s.anzuenden(j) } }
+    if ich { s.gta.combo_t = s.gta.t + 9.0
+        s.gta.combo += 1
+        let g = (if b.typ == T_GOLDYACHT { 900.0 } else if b.rolle == POLIZEI { 350.0 } else { 200.0 }) * s.gta.combo.to_f64()
+        let vor = if s.gta.combo > 1 { "${s.gta.combo}er-Kombo! " } else { "" }
+        s.euro(g, "$vor${einer(["Versenkt!", "Bumm!", "Untergang!", "Kernschmelze!"])}")
+        s.fx.regen(GELD, b.x, 1.0, b.z, if s.mobil { 8 } else { 18 })
+        s.fahnde(if b.rolle == POLIZEI { 0.8 } else { 0.45 })
+        s.ereignis(1, 0.0, i) }
+}
+/// setzt ein Boot in Brand; friedliche Boote werden dabei Teil des GTA-Verkehrs
+fn Spiel.anzuenden(mut s: Spiel, i: u64) {
+    let b = s.flotte.liste[i]
+    if !b.ki { b.ki = true
+        b.leihe = true
+        b.rolle = RASER
+        b.fahrt = false
+        b.boje = false
+        b.tempo = 0.7
+        b.hy = 0.0
+        if !b.fahrer.da { b.fahrer = b.ruderer }
+        b.ruderer = Mensch {}
+        if !b.fahrer.da { b.leer = true }
+        s.gta.boote.push(i) }
+    if b.brand == 0.0 { b.brand = 0.01 }
+    b.panik = s.gta.t + 9.0
+    s.flotte.liste[i] = b
+}
+
+// ---------- Mollis
+fn Spiel.flug(mut s: Spiel, p: V3, zx: f64, ty: f64, zz_: f64, vx: f64, vz_: f64, von: u64, streu: f64) needs { W, Ton } {
+    let d = hypot(zx - p.x, zz_ - p.z)
+    let t = min(2.2, max(0.45, d / 21.0))
+    let w = zz() * ZPI
+    let q = streu * zz()
+    let tx = zx + vx * t + cos(w) * q
+    let tz = zz_ + vz_ * t + sin(w) * q
+    s.gta.w.push(Molli { x: p.x, y: p.y, z: p.z, vx: (tx - p.x) / t, vy: (ty - p.y) / t + 0.5 * 9.81 * t, vz: (tz - p.z) / t, von, w: zz() * 6.0 })
+    s.klang(4, p.x, p.z, 0.8)
+}
+fn Spiel.wirf(mut s: Spiel, i: u64, px: f64, pz: f64, d: f64) needs { W, Ton } {
+    let boot = s.f.modus == 0
+    let genau = max(1.2, 5.5 - s.gta.t * 0.008 + d * 0.03)
+    s.flug(v3(s.flotte.liste[i].x, 1.9, s.flotte.liste[i].z), px, 0.8, pz, if boot { cos(s.b.th) * s.b.U * 0.85 } else { 0.0 }, if boot { -sin(s.b.th) * s.b.U * 0.85 } else { 0.0 }, i, genau) }
+/// Boot, das der naechste Molli trifft
+fn Spiel.zielen(s: Spiel) -> u64 {
+    let v = s.kam.vor()
+    let g = v3(v.x, 0.0, v.z).norm()
+    let (px, pz) = s.ich()
+    let best = NIX
+    let bw: f64 = 1e9
+    for i in 0..s.flotte.liste.len() {
+        let dx = s.flotte.liste[i].x - px
+        let dz = s.flotte.liste[i].z - pz
+        if abs(dx) > 72.0 || abs(dz) > 72.0 { continue }
+        let b = s.flotte.liste[i]
+        let d = hypot(dx, dz)
+        if b.weg || b.sinkt > 0.0 || i == s.gta.eigen || d > 72.0 || d < 2.5 { continue }
+        let c = (dx * g.x + dz * g.z) / d
+        if c < 0.55 { continue }
+        let w = d * 0.55 + (1.0 - c) * 120.0 + (if b.leer { 40.0 } else { 0.0 }) + (if b.ki { 0.0 } else { 14.0 }) - (if b.rolle == POLIZEI { 8.0 } else { 0.0 })
+        if w < bw { bw = w
+            best = i } }
+    best
+}
+/// rechte Hand der Figur in der Welt
+fn Spiel.hand_ort(mut s: Spiel) -> V3 { let m = s.eigen.figur_welt(V3 {})
+    s.gang.ra = Raum { p: m.ort(), q: m.quat() }
+    let p = s.gang.ort(s.eigen.figur, HAND + 1)
+    s.gang.ra = Raum {}
+    p }
+fn Spiel.werfen(mut s: Spiel) needs { W, Ton } {
+    if s.gta.sz.da || s.gta.tot || s.gta.wurf_t < 0.62 { return }
+    if s.gta.mollis == 0 { s.melde("Keine Mollis mehr. Sammle Kisten ein.")
+        return }
+    s.gta.mollis -= 1
+    s.gta.wurf_t = 0.0
+    s.gta.wurf_z = s.zielen()
+    s.gta.los = false
+    s.klang0(5, 0.5)
+    s.hud() }
+fn Spiel.abwurf(mut s: Spiel) needs { W, Ton } {
+    let h = s.hand_ort()
+    h.y += 0.1
+    let i = s.gta.wurf_z
+    if i != NIX && s.flotte.liste[i].sinkt == 0.0 { let b = s.flotte.liste[i]
+        s.flug(h, b.x, 0.7 + b.hy, b.z, cos(b.th) * b.v + b.px, -sin(b.th) * b.v + b.pz, NIX, 0.5) }
+    else { let v = s.kam.vor()
+        let g = v3(v.x, 0.0, v.z).norm()
+        s.flug(h, h.x + g.x * 34.0, 0.0, h.z + g.z * 34.0, 0.0, 0.0, NIX, 0.0) } }
+fn Spiel.scherben(mut s: Spiel, m: Molli) needs { W, Ton } { s.klang(3, m.x, m.z, 1.0)
+    s.klang(5, m.x, m.z, 1.0)
+    s.flammenstoss(m.x, m.y, m.z) }
+/// einen fliegenden Molli weiterrechnen; false = weg
+fn Spiel.molli(mut s: Spiel, m_: Molli, dt: f64) -> (bool, Molli) needs { G, W, Ton } {
+    let m = m_
+    m.t += dt
+    m.vy -= 9.81 * dt
+    m.x += m.vx * dt
+    m.y += m.vy * dt
+    m.z += m.vz * dt
+    m.w += dt * 11.0
+    if zz() < dt * 50.0 { s.fx.neu(Teil { a: FEUER, x: m.x, y: m.y + 0.15, z: m.z, vy: 0.5, gr: 0.16, L: 0.35, bis: 0.05 }) }
+    if m.y < -0.1 { s.flammenstoss(m.x, 0.2, m.z)
+        if s.gta.pf.len() > 7 { let _ = try s.gta.pf.remove(0) }
+        s.gta.pf.push((m.x, m.z, 5.0))
+        s.klang(3, m.x, m.z, 0.5)
+        return (false, m) }
+    let ich = m.von == NIX
+    if !ich && !s.gta.sz.da { let hB = s.f.modus == 0 && !s.b.weg
+        let C = cos(s.b.th)
+        let S = sin(s.b.th)
+        let dx = m.x - s.b.x
+        let dz = m.z - s.b.z
+        let u = dx * C - dz * S
+        let v = dx * S + dz * C
+        if if hB { abs(u) < s.b.L / 2.0 + 0.3 && abs(v) < s.b.B / 2.0 + 0.35 && m.y < s.b.y + 1.9 } else { hypot(m.x - s.f.x, m.z - s.f.z) < 1.1 && m.y < 1.6 } {
+            s.scherben(m)
+            s.verletzt(9.0, "Heißer Tag am Attersee.")
+            if hB { s.schaden(0.05, m.x, m.z)
+                s.b.brand = max(s.b.brand, 4.5) }
+            return (false, m) } }
+    if ich || m.t > 0.35 { for i in 0..s.flotte.liste.len() {
+        if abs(s.flotte.liste[i].x - m.x) > 14.0 || abs(s.flotte.liste[i].z - m.z) > 14.0 || i == m.von { continue }
+        let b = s.flotte.liste[i]
+        if b.weg || b.sinkt > 0.0 { continue }
+        let Y = TYP[b.typ]
+        let C = cos(b.th)
+        let S = sin(b.th)
+        let dx = m.x - b.x
+        let dz = m.z - b.z
+        let u = dx * C - dz * S
+        let v = dx * S + dz * C
+        if abs(u) >= Y.L / 2.0 + 0.5 || abs(v) >= Y.B / 2.0 + 0.6 || m.y >= (if Y.gross { 6.0 } else { 2.6 }) + b.hy { continue }
+        s.scherben(m)
+        if Y.gross { s.flotte.liste[i].letzt_ich = s.gta.t
+            if ich { s.euro(30.0, "Der Kapitän ist sauer.")
+                s.fahnde(0.3) }
+            return (false, m) }
+        s.anzuenden(i)
+        let _ = s.flotte.beschaedige(i, 0.22, u, 0.5, v)
+        if ich { s.flotte.liste[i].letzt_ich = s.gta.t
+            if b.fahrer.da { s.sag(i, einer(S_RUMMS), 2.4) }
+            s.flotte.liste[i].aktiv = true }
+        return (false, m) } }
+    if s.gta.atti.da && ich && hypot(m.x - s.gta.atti.x, m.z - s.gta.atti.z) < 5.0 { s.flammenstoss(m.x, m.y, m.z)
+        s.gta.atti.hp -= 1.0
+        s.klang(13, m.x, m.z, 1.2)
+        return (false, m) }
+    (m.t < 6.0, m)
+}
+fn Spiel.mollis(mut s: Spiel, dt: f64) needs { G, W, Ton } {
+    let alt = move s.gta.w
+    s.gta.w = []
+    for m in alt { let (da, q) = s.molli(m, dt)
+        if da { s.gta.w.push(q) } }
+    let (px, pz) = s.ich()
+    let k: u64 = 0
+    while k < s.gta.pf.len() { let (x, z, t0) = s.gta.pf[k]
+        let t = t0 - dt
+        if t <= 0.0 { let _ = try s.gta.pf.remove(k)
+            continue }
+        s.gta.pf[k] = (x, z, t)
+        k += 1
+        if hypot(x - px, z - pz) < 250.0 { s.fx.brand(dt, x, 0.02, z, 0.45 * min(1.0, t / 5.0 * 2.0), 0.0, 0.0, 1.3) }
+        if s.f.modus == 0 { if hypot(x - s.b.x, z - s.b.z) < 2.4 && s.b.y < 1.0 && s.b.brand <= 0.0 { s.b.brand = 2.0 } }
+        else if hypot(x - s.f.x, z - s.f.z) < 1.4 { s.verletzt(dt * 16.0, "Der Attersee nimmt, der Attersee gibt.") } }
+}
+fn Spiel.flammenstoss(mut s: Spiel, x: f64, y: f64, z: f64) needs { W } {
+    s.fx.neu(Teil { a: BLITZ, x, y: y + 0.3, z, gr: 2.0, L: 0.2 })
+    for i in 0u64..(if s.mobil { 9 } else { 20 }) { let w = zz() * ZPI
+        s.fx.neu(Teil { a: FEUER, x, y, z, vx: cos(w) * (1.0 + zz() * 3.0), vy: 1.0 + zz() * 3.0, vz: sin(w) * (1.0 + zz() * 3.0), gr: 0.5, L: 0.4 + zz() * 0.6, bis: 1.1, br: 2.0 }) } }
+/// Rammen, Meldung aus dem Spielkern
+pub fn Spiel.gta_gerammt(mut s: Spiel, i: u64, v: f64) needs { G, W, Ton } {
+    s.flotte.liste[i].letzt_ich = s.gta.t
+    if s.gta.a.da && s.gta.a.art == 6 && s.gta.a.b == i { s.flotte.liste[i].hp = max(0.6, s.flotte.liste[i].hp)
+        s.sag(i, einer(S_RUMMS), 2.4)
+        return }
+    let b = s.flotte.liste[i]
+    if b.fahrer.da && zz() < 0.7 { s.sag(i, einer(S_RUMMS), 2.4) }
+    if b.ki && b.rolle != POLIZEI && b.rolle != PARTY && v > 6.0 { s.flotte.liste[i].aktiv = true }
+    if v > 5.0 { s.euro(floor(v * 6.0 + 0.5), "")
+        s.fahnde(if b.rolle == POLIZEI { 0.25 } else { 0.08 }) }
+    if !b.ki && b.hp < 1.0 { if b.hp < 0.55 { s.anzuenden(i) } } else if b.hp < 0.45 && b.brand == 0.0 { s.flotte.liste[i].brand = 0.01 }
+    if b.hp <= 0.0 { s.explodiere(i, true) }
+    s.gta.combo_t = max(s.gta.combo_t, s.gta.t + 3.0)
+}
+
+// ---------- Entern
+fn Spiel.kandidat(mut s: Spiel, plus: f64, nur: u64) -> u64 {
+    let boot = s.f.modus == 0
+    let (px, pz) = s.ich()
+    let best = NIX
+    let bd: f64 = 1e9
+    let reich = if boot { 8.5 + min(9.0, abs(s.b.U) * 0.4) } else { 7.0 }
+    for i in 0..s.flotte.liste.len() { if nur != NIX && i != nur { continue }
+        let dx = s.flotte.liste[i].x - px
+        let dz = s.flotte.liste[i].z - pz
+        if nur == NIX && (abs(dx) > 80.0 || abs(dz) > 80.0) { continue }
+        let b = s.flotte.liste[i]
+        if b.weg || b.sinkt > 0.0 || TYP[b.typ].gross || b.typ == T_WINDSURFER || b.hy > 1.0 { continue }
+        let d = hypot(dx, dz) - TYP[b.typ].L * 0.4 - (if boot { s.b.L * 0.35 } else { 0.0 }) + (if b.leer && i != s.gta.eigen { 1.5 } else { 0.0 })
+        if d < reich + plus && d < bd { bd = d
+            best = i } }
+    s.gta.kd = bd - reich
+    best
+}
+/// wie kandidat, laesst aber auch einen knapp verspaeteten Druck gelten
+pub fn Spiel.greifbar(mut s: Spiel) -> u64 { let b = s.kandidat(0.0, NIX)
+    if b != NIX { return b }
+    let l = s.gta.letzt_k
+    if l != NIX && s.gta.t - s.gta.letzt_kt < 0.9 && !s.flotte.liste[l].weg && s.flotte.liste[l].sinkt == 0.0 && s.fern(l) < 24.0 { l } else { NIX } }
+/// 0 Molli, 1 Radio, 2 Hupe, 3 aussteigen; true = erledigt
+pub fn Spiel.gta_taste(mut s: Spiel, t: u64) -> bool needs { G, W, Ton } {
+    if s.gta.sz.da || s.gta.tot { return t == 3 }
+    if t == 0 { s.werfen()
+        return true }
+    if t == 1 { s.gta_sender(s.gta.sender + 1)
+        return true }
+    if t == 2 { let n: u64 = 0
+        for k in 0..s.gta.boote.len() { let i = s.gta.boote[k]
+            if s.flotte.liste[i].fahrer.da && s.flotte.liste[i].sinkt == 0.0 && hypot(s.flotte.liste[i].x - s.b.x, s.flotte.liste[i].z - s.b.z) < 32.0 { s.flotte.liste[i].panik = s.gta.t + 3.0
+                if n == 0 { s.sag(i, einer(S_HUPE), 2.4) }
+                n += 1 } }
+        if s.b.typ == T_PIRAT && s.gta.t > s.gta.kanone_t { s.kanone() }
+        return true }
+    let b = s.greifbar()
+    if b != NIX { s.entern(b)
+        return true }
+    if s.f.modus == 0 { if abs(s.b.U) <= 1.6 { return false }
+        s.f.x = s.b.x - sin(s.b.th) * 2.4
+        s.f.z = s.b.z - cos(s.b.th) * 2.4
+        s.f.th = s.b.th + PI / 2.0
+        s.figur_modus(2)
+        s.f.v = 0.0
+        s.fx.spritzer(s.f.x, 0.1, s.f.z, 1.6)
+        s.klang(1, s.f.x, s.f.z, 1.0)
+        return true }
+    if s.b.weg || hypot(s.f.x - s.b.x, s.f.z - s.b.z) >= 6.5 { s.melde("Kein Boot in Reichweite.")
+        return true }
+    if s.b.brand > 0.0 { s.b.brand = min(s.b.brand, 1.5) }
+    s.figur_modus(0)
+    true
+}
+fn Spiel.kanone(mut s: Spiel) needs { W } {
+    s.gta.kanone_t = s.gta.t + 1.6
+    let C = cos(s.b.th)
+    let S = sin(s.b.th)
+    for sd in [-1.0f64, 1.0] { for u in [-1.2f64, 0.0, 1.2] { let nx = S * sd
+        let nz = C * sd
+        let x = s.b.x + C * u + nx * 1.7
+        let z = s.b.z - S * u + nz * 1.7
+        s.gta.w.push(Molli { x, y: 1.4, z, vx: nx * 24.0 + C * s.b.U, vy: 4.0 + zz() * 1.5, vz: nz * 24.0 - S * s.b.U, von: NIX })
+        s.fx.rauch(x, 1.2, z, 0.5, 0.7, nx * 8.0, nz * 8.0) } }
+    s.k.ruettel = 0.6 }
+pub fn Spiel.entern(mut s: Spiel, i: u64) needs { G, W, Ton } {
+    let boot = s.f.modus == 0
+    let m = s.eigen.figur_welt(V3 {})
+    let p = m.ort()
+    if boot { p.y = max(0.3, s.b.y + 0.45) }
+    let b = s.flotte.liste[i]
+    s.gta.sz = Enterung { da: true, b: i, von: p, boot, seite: if zz() < 0.5 { 1.0 } else { -1.0 }, w: if zz() < 0.5 { 1.0 } else { -1.0 }, fahrer: if b.fahrer.da { b.fahrer } else { b.ruderer }, p }
+    if boot && abs(s.b.U) > 9.0 { s.b.U *= 0.75 }
+    s.flotte.liste[i].aktiv = false
+    s.figur_modus(3)
+    s.klang0(4, 1.0)
+    if b.fahrer.da { s.sag(i, "Heast?!", 1.2) }
+    s.szene_schritt(0.0) }
+fn Spiel.szene_schritt(mut s: Spiel, dt: f64) needs { G, W, Ton } {
+    let i = s.gta.sz.b
+    let b = s.flotte.liste[i]
+    let Y = TYP[b.typ]
+    let C = cos(b.th)
+    let S = sin(b.th)
+    let u0 = Y.sitz[0] - 0.62
+    let v0 = -Y.sitz[1]
+    let dk = max(0.35, Y.sitz[2] - (if Y.steht { 0.0 } else { 0.28 }))
+    let deck = v3(b.x + C * u0 + S * v0, dk + b.hy, b.z - S * u0 + C * v0)
+    s.gta.sz.t += dt
+    let t = s.gta.sz.t
+    let fa = s.gta.sz.fahrer
+    let t1: f64 = 0.72
+    let t2 = t1 + (if fa.da { 1.35 } else { 0.1 })
+    if t < t1 { let u = t / t1
+        let p = s.gta.sz.von.zu(deck, u * u * (3.0 - 2.0 * u))
+        p.y += sin(PI * u) * (0.65 + 0.10 * s.gta.sz.von.abstand(deck))
+        s.gta.sz.p = p
+        let w = atan2(deck.x - s.gta.sz.von.x, deck.z - s.gta.sz.von.z)
+        s.gta.sz.th = if u < 0.7 { w } else { w + wdiff(b.th + PI / 2.0 - w) * (u - 0.7) / 0.3 } }
+    else { if !s.gta.sz.gelandet { s.gta.sz.gelandet = true
+            s.klang(0, b.x, b.z, 0.18)
+            s.flotte.liste[i].wippe = 0.5 }
+        s.gta.sz.p = deck
+        s.gta.sz.th = b.th + PI / 2.0
+        let u = min(1.0, (t - t1) / 1.35)
+        if fa.da && u > 0.16 && s.gta.sz.opfer == 0 { s.gta.sz.opfer = 1
+            s.flotte.liste[i].fahrer.da = false
+            s.flotte.liste[i].ruderer.da = false
+            s.sag(i, einer(S_RAUS), 2.4)
+            s.klang(15, b.x, b.z, 0.8) }
+        if s.gta.sz.opfer == 1 { let h = k01((u - 0.22) / 0.24)
+            let dr = k01((u - 0.48) / 0.10)
+            let q = 0.50 + 0.15 * dr
+            let a = b.th + PI / 2.0 + s.gta.sz.seite * (1.45 * dr - 0.2 * h)
+            s.gta.sz.op = v3(deck.x + sin(a) * q, deck.y + 0.05 + 0.50 * h, deck.z + cos(a) * q)
+            s.gta.sz.oth = a + PI
+            s.gta.sz.kipp = 0.15 * h
+            if u > 0.58 { s.gta.sz.opfer = 2
+                let nx = sin(a)
+                let nz = cos(a)
+                let o = s.gta.sz.op
+                let _ = s.flotte.ueber_bord(fa, o.x, o.y, o.z, nx * 5.2 + C * b.v * 0.5, 4.4, nz * 5.2 - S * b.v * 0.5, 30.0)
+                if b.gast.da && Y.mit_gast { s.gast_raus = (b.gast, b.x, b.z)
+                    s.flotte.liste[i].gast.da = false
+                    s.spaeter(0.35, U_GAST, -nx * 3.0, -nz * 3.0) } } } }
+    s.f.x = s.gta.sz.p.x
+    s.f.z = s.gta.sz.p.z
+    s.f.y = s.gta.sz.p.y
+    if t > t2 { s.uebernommen(i, fa.da) }
+}
+pub fn Spiel.gta_gast(mut s: Spiel, vx: f64, vz_: f64) needs { W } { if s.gta.an { let (m, x, z) = s.gast_raus
+    let _ = s.flotte.ueber_bord(m, x, 1.2, z, vx, 3.6, vz_, 26.0) } }
+fn Spiel.uebernommen(mut s: Spiel, i: u64, geraubt: bool) needs { G, W, Ton } {
+    let alt = s.b
+    s.gta.sz = Enterung {}
+    if !s.flotte.liste[i].ki { s.anzuenden(i) }
+    s.flotte.liste[i].brand = 0.0
+    let n = s.flotte.liste[i]
+    if n.typ == 0 { s.gta.eigen = NIX }
+    if alt.typ == 0 && !alt.weg { s.gta.eigen = i }
+    let b = n
+    if alt.weg { b.weg = true
+        b.wieder = s.gta.t + 3.0
+        b.rolle = RASER }
+    else { b.typ = alt.typ
+        b.x = alt.x
+        b.z = alt.z
+        b.th = alt.th
+        b.v = alt.U * 0.6
+        b.hp = alt.hp
+        b.beule = alt.beule
+        b.russ = alt.russ
+        b.rumpf = alt.rumpf
+        b.plane = alt.plane
+        b.brand = if alt.brand > 0.0 { 0.01 } else { 0.0 }
+        b.leer = true
+        b.fahrer = Mensch {}
+        b.gast = Mensch {}
+        b.ruderer = Mensch {}
+        b.segel = false
+        b.hy = 0.0
+        b.rolle = RASER
+        b.aktiv = false
+        b.gesucht = false }
+    s.flotte.liste[i] = b
+    s.b.weg = false
+    s.gta.knall = 0.0
+    s.fahrzeug(n.typ)
+    s.b.hp = max(if n.typ == 0 { min(n.hp, 1.0) } else { n.hp }, 0.45)
+    s.b.beule = n.beule
+    s.b.russ = min(n.russ, 0.5)
+    s.b.brand = 0.0
+    s.b.rumpf = n.rumpf
+    s.b.plane = n.plane
+    s.ort(n.x, n.z, n.th)
+    s.b.U = n.v
+    s.b.y = 0.0
+    s.b.akku = 1.0
+    s.figur_modus(0)
+    s.k.kurs_da = false
+    s.k.gier = 0.0
+    if geraubt { s.fahnde(0.5)
+        s.euro(80.0, "Du hast ${TYP[n.typ].name}.") } else { s.melde("Du hast ${TYP[n.typ].name}.") }
+    if geraubt || n.typ != 0 { s.ereignis(2, n.typ.to_f64(), i) }
+    if n.typ == T_PIRAT { s.spaeter(2.4, U_KANONE, 0.0, 0.0) }
+}
+/// Haltung der Figur im GTA-Modus (Sprung, Rauswurf, Wurf)
+pub fn Spiel.gta_figur(mut s: Spiel) needs { W, Ton } {
+    if s.gta.sz.da { let t = s.gta.sz.t
+        if t < 0.72 { s.gang.sprung(mut s.eigen.figur, t / 0.72) } else if s.gta.sz.fahrer.da { s.gang.rauswurf(mut s.eigen.figur, min(1.0, (t - 0.72) / 1.35), s.gta.sz.seite) }
+        return }
+    if s.gta.wurf_t < 1.2 && s.f.modus == 0 { let i = s.gta.wurf_z
+        let v = s.kam.vor()
+        let z = if i != NIX { v3(s.flotte.liste[i].x - s.f.x, 0.0, s.flotte.liste[i].z - s.f.z) } else { v3(v.x, 0.0, v.z) }
+        let q = s.eigen.figur_welt(V3 {}).quat().konj()
+        s.gang.wurf(mut s.eigen.figur, min(1.0, s.gta.wurf_t / 0.95), q.dreh(z.norm())) }
+    if !s.gta.los && s.gta.wurf_t > 0.43 { s.gta.los = true
+        if s.f.modus != 3 { s.abwurf() } }
+}
+pub fn Spiel.gta_kamera(mut s: Spiel, dt: f64) -> bool {
+    if !s.gta.sz.da { return false }
+    let b = s.flotte.liste[s.gta.sz.b]
+    let f = s.gta.sz.p
+    let z = v3(b.x, 1.35 + b.hy, b.z).zu(v3(f.x, f.y + 1.1, f.z), 0.5)
+    let t = s.gta.sz.t
+    let a = b.th + s.gta.sz.w * (1.05 + t * 0.16)
+    let w = 5.2 + TYP[b.typ].L * 0.32 - t * 0.35
+    let p = v3(z.x + cos(a) * w, z.y + 0.55 + 0.25 * t, z.z - sin(a) * w)
+    s.gta.sz.kp = if s.gta.sz.kp_da { s.gta.sz.kp.zu(p, min(1.0, dt * 7.0)) } else { s.kam.ort.zu(p, 0.55) }
+    s.gta.sz.kp_da = true
+    s.kam.nah = 0.2
+    s.kam.ort = s.gta.sz.kp
+    s.kam.blick(z, v3(0.0, 1.0, 0.0))
+    s.kam.fov = if s.kam.seite < 1.0 { 68.0 } else { 46.0 }
+    true
+}
+
+// ---------- Schanzen und Kisten
+fn Spiel.platz(s: Spiel, d_: f64, tief: f64) -> (bool, f64, f64) needs { W } {
+    let (px, pz) = s.ich()
+    let d = d_
+    for i in 0u64..40 { let a = zz() * ZPI
+        let x = px + cos(a) * d
+        let z = pz + sin(a) * d
+        if s.welt.hoehe(x, z) < tief && s.welt.steg_ab(x, z) > 22.0 && hypot(x - BAR_X, z - BAR_Z) > 55.0 { let frei = true
+            for r in s.gta.rampen { if hypot(r.x - x, r.z - z) <= 45.0 { frei = false } }
+            if frei { return (true, x, z) } }
+        d *= 0.985 }
+    (false, 0.0, 0.0) }
+fn Spiel.neue_rampe(mut s: Spiel, d: f64) needs { W } { let (da, x, z) = s.platz(d, -5.0)
+    if da { s.gta.rampen.push(Rampe { x, z, th: zz() * ZPI }) } }
+/// Hoehe einer Schanze an einem Ort, sonst -9
+pub fn Gta.rampe(g: Gta, x: f64, z: f64) -> f64 { for r in g.rampen { let dx = x - r.x
+        let dz = z - r.z
+        if abs(dx) > 7.0 || abs(dz) > 7.0 { continue }
+        let u = dx * cos(r.th) - dz * sin(r.th)
+        let v = dx * sin(r.th) + dz * cos(r.th)
+        if abs(v) < 2.5 && u > -5.0 && u < 4.1 { return if r.zu { -9.0 } else { -0.05 + (u + 5.0) / 9.0 * 2.35 } } }
+    -9.0 }
+fn Spiel.rampen_stoss(mut s: Spiel, dt: f64) needs { G, W, Ton } {
+    for k in 0..s.gta.rampen.len() { let r = s.gta.rampen[k]
+        let dx = s.b.x - r.x
+        let dz = s.b.z - r.z
+        if hypot(dx, dz) > 14.0 { s.gta.rampen[k].zu = false
+            continue }
+        let C = cos(r.th)
+        let S = sin(r.th)
+        let auf = cos(s.b.th - r.th) * vz1(s.b.U)
+        let u = dx * C - dz * S
+        let v = dx * S + dz * C
+        if u > 0.0 && s.b.y < 0.9 && s.b.luft == 0.0 && auf < 0.2 { r.zu = true
+            s.gta.rampen[k].zu = true }
+        if !r.zu || abs(v) >= 2.2 + s.b.B / 2.0 || u <= -5.0 - s.b.L / 2.0 || u >= 4.0 + s.b.L / 2.0 { continue }
+        let n: f64 = if u > 0.0 { 1.0 } else { -1.0 }
+        s.b.x += C * n * dt * 9.0
+        s.b.z -= S * n * dt * 9.0
+        if cos(s.b.th - r.th) * s.b.U * n < 0.0 { if abs(s.b.U) > 4.0 { s.schaden(abs(s.b.U) * 0.006, s.b.x, s.b.z)
+                s.klang(0, s.b.x, s.b.z, 0.8) }
+            s.b.U *= -0.3 } } }
+/// Kisten: 0 Mollis, 1 Leben, 2 Reparatur, 3 Turbo, 4 Geld, 5 Schmiergeld, 6 Bier
+fn Spiel.neue_kiste(mut s: Spiel, d: f64) needs { W } { let (da, x, z) = s.platz(d, -3.0)
+    if da { s.gta.kisten.push(Kiste { x, z, th: zz() * 6.0, art: wahlu([0, 0, 0, 1, 1, 2, 2, 3, 4, 4, 5, 6]) }) } }
+fn Spiel.einsammeln(mut s: Spiel) needs { G, W, Ton } {
+    let (px, pz) = s.ich()
+    let boot = s.f.modus == 0
+    let r = if boot { 1.4 + s.b.B * 0.5 } else { 1.8 }
+    let r2 = if boot { s.b.L * 0.45 } else { 0.0 }
+    let C = cos(s.b.th)
+    let S = sin(s.b.th)
+    let j: u64 = 0
+    while j < s.gta.kisten.len() { let k = s.gta.kisten[j]
+        let dx = k.x - px
+        let dz = k.z - pz
+        let u = dx * C - dz * S
+        let v = dx * S + dz * C
+        if hypot(max(0.0, abs(u) - r2), v) > r || s.b.y > 1.6 { if hypot(dx, dz) < 1100.0 { j += 1 } else { let _ = try s.gta.kisten.swap_remove(j) }
+            continue }
+        let _ = try s.gta.kisten.swap_remove(j)
+        s.klang0(7, 0.7)
+        s.fx.regen(KONFETTI, k.x, 0.8, k.z, 14)
+        s.melde(if k.art == 0 { "+6 Mollis" } else if k.art == 1 { "Leberkässemmel! Leben +45" } else if k.art == 2 { "Boot repariert" } else if k.art == 3 { "Zehn Sekunden Dauerturbo!" } else if k.art == 4 { "+300 €" } else if k.art == 5 { "Krapfen für die Seepolizei. Weniger Sterne" } else { "Zwickl! Alles dreht sich ein bissl" })
+        if k.art == 0 { s.gta.mollis = if s.gta.mollis > 24 { 30 } else { s.gta.mollis + 6 } }
+        else if k.art == 1 { s.gta.leben = min(100.0, s.gta.leben + 45.0) }
+        else if k.art == 2 { s.repariere() }
+        else if k.art == 3 { s.b.turbo = 1.0
+            s.gta.turbo_t = s.gta.t + 10.0 }
+        else if k.art == 4 { s.gta.geld += 300.0
+            s.fx.regen(GELD, k.x, 0.8, k.z, 14) }
+        else if k.art == 5 { s.gta.fahnd = max(0.0, s.gta.fahnd - 1.5) }
+        else { s.gta.rausch = 9.0
+            s.gta.leben = min(100.0, s.gta.leben + 15.0) } }
+    while s.gta.kisten.len() < 14 { let n = s.gta.kisten.len()
+        s.neue_kiste(120.0 + zz() * 420.0)
+        if s.gta.kisten.len() == n { break } }
+    let q: u64 = 0
+    while q < s.gta.rampen.len() { if hypot(s.gta.rampen[q].x - px, s.gta.rampen[q].z - pz) < 1500.0 { q += 1 } else { let _ = try s.gta.rampen.swap_remove(q) } }
+    if s.gta.rampen.len() < 8 { s.neue_rampe(260.0 + zz() * 500.0) }
+}
+pub fn Spiel.gta_gelandet(mut s: Spiel, t: f64, st: f64) needs { G, W, Ton } {
+    if t > 0.7 { s.euro(floor(t * t * 90.0 + 0.5), "${if t > 1.6 { "Attersee-Airlines!" } else if t > 1.1 { "Schöner Sprung!" } else { "Hüpfer!" }} ${fest(t, 1)} s")
+        s.ereignis(3, t, NIX) }
+    if st > 9.0 { s.schaden((st - 9.0) * 0.02, s.b.x, s.b.z) } }
+
+// ---------- Auftraege
+fn Spiel.setze_ziel(mut s: Spiel, x: f64, z: f64) { s.gta.a.ziel = true
+    s.gta.a.x = x
+    s.gta.a.z = z }
+fn Spiel.setze_zeit(mut s: Spiel, t: f64) { s.gta.a.uhr = true
+    s.gta.a.zeit = t }
+pub fn Spiel.auftrag_weg(mut s: Spiel) { s.gta.a = Auftrag {}
+    s.gta.auftrag_t = 9.0
+    for k in s.gta.boote { s.flotte.liste[k].gesucht = false } }
+fn Spiel.geschafft(mut s: Spiel, g: f64, t: str) needs { W, Ton } { if !s.gta.a.da { return }
+    s.auftrag_weg()
+    s.gta.geld += g
+    s.gross("Auftrag erledigt", "$t +${fest(g, 0)} €", 3.0, "gelb")
+    s.klang0(9, 0.9)
+    let (x, z) = s.ich()
+    s.fx.regen(KONFETTI, x, 1.4, z, if s.mobil { 20 } else { 60 }) }
+fn Spiel.gescheitert(mut s: Spiel, u: str) needs { W } { s.auftrag_weg()
+    s.gross("Auftrag gescheitert", u, 2.6, "rot") }
+/// was: 1 versenkt, 2 gekapert (x = Typ), 3 gesprungen (x = Sekunden)
+pub fn Spiel.ereignis(mut s: Spiel, was: u64, x: f64, i: u64) needs { G, W, Ton } {
+    if !s.gta.a.da { return }
+    let k = s.gta.a.art
+    if k == 6 && was == 2 { s.gta.kann = true
+        s.flags = s.flags | 8
+        W.merke("gta-gekapert", "1")
+        s.geschafft(500.0, "So kaperst du jedes Boot am See.") }
+    else if k == 1 && was == 1 { if s.gta.a.n > 0 { s.gta.a.n -= 1 }
+        let n = s.gta.a.n
+        s.gta.a.text = "Versenke $n ${if n > 1 { "Boote" } else { "Boot" }}"
+        if n == 0 { s.geschafft(1200.0, "Der See ist ruhiger.") } }
+    else if k == 2 { let t = s.gta.a.typ
+        if was == 2 && x == t.to_f64() && !s.gta.a.hat { s.gta.a.hat = true
+            s.gta.a.b = NIX
+            s.gta.a.text = "Bring ${TYP[t].name} zur Sail-in-Bar"
+            let (px, pz) = s.ich()
+            s.setze_zeit(30.0 + hypot(BAR_X - px, BAR_Z - pz) / 11.0)
+            s.setze_ziel(BAR_X + 20.0, BAR_Z + 18.0) }
+        else if was == 1 && i == s.gta.a.b && !s.gta.a.hat { s.gescheitert("Das Boot liegt jetzt am Grund.") } }
+    else if k == 3 && was == 3 && x >= 1.0 { if s.gta.a.n > 0 { s.gta.a.n -= 1 }
+        s.gta.a.text = "Noch ein Sprung"
+        s.ziel_rampe()
+        if s.gta.a.n == 0 { s.geschafft(1000.0, "Haltungsnote 9,5.") } }
+}
+fn Spiel.ziel_rampe(mut s: Spiel) { let (x, z) = s.ich()
+    let l: Vec<(u64, u64)> = []
+    for k in 0..s.gta.rampen.len() { l.push(((hypot(s.gta.rampen[k].x - x, s.gta.rampen[k].z - z) * 100.0).to_u64(), k)) }
+    l.sort_by_key { q => q.0 }
+    let w = s.gta.a.n % 2
+    if w < l.len() { let (_, k) = l[w]
+        let r = s.gta.rampen[k]
+        s.setze_ziel(r.x - cos(r.th) * 7.0, r.z + sin(r.th) * 7.0) } }
+/// Boote nach Entfernung, nur passende
+fn Spiel.nahe_boote(s: Spiel, werfer: bool) -> Vec<(u64, u64)> { let l: Vec<(u64, u64)> = []
+    for i in s.gta.boote { let b = s.flotte.liste[i]
+        if b.weg || b.sinkt > 0.0 || !b.fahrer.da || (if werfer { b.rolle != WERFER && b.rolle != RAMM } else { b.rolle == POLIZEI }) { continue }
+        l.push(((s.fern(i) * 100.0).to_u64(), i)) }
+    l.sort_by_key { q => q.0 }
+    l }
+fn Spiel.naechstes_tor(mut s: Spiel) needs { W } { for i in 0u64..40 { let v = s.gta.a.w + zm() * (1.2 + i.to_f64() * 0.12)
+        let q = s.gta.a.x + cos(v) * 170.0
+        let r = s.gta.a.z + sin(v) * 170.0
+        if s.welt.hoehe(q, r) < -5.0 && s.welt.steg_ab(q, r) > 20.0 { s.setze_ziel(q, r)
+            s.gta.a.w = v
+            return } } }
+fn Spiel.neuer_auftrag(mut s: Spiel) needs { G, W, Ton } {
+    if !s.gta.kann { s.gta.a = Auftrag { da: true, art: 6, text: "Kapere ein Boot: Fahr ganz nah ran" }
+        s.lernen()
+        s.gross("Kapere ein Boot", if s.mobil { "Fahr ganz nah ran und tippe auf „Boot kapern“" } else { "Fahr ganz nah ran und drück E" }, 2.8, "gelb")
+        s.klang0(7, 0.8)
+        return }
+    let k = (s.gta.letzter + 1 + (if zz() < 0.5 { 0 } else { 1 })) % 6
+    s.gta.letzter = k
+    s.gta.a = Auftrag { da: true, art: k }
+    let (px, pz) = s.ich()
+    if k == 0 { let (da, x, z) = s.platz(320.0, -5.0)
+        if da { s.setze_ziel(x, z) } else { s.setze_ziel(BAR_X + 200.0, BAR_Z) }
+        s.gta.a.text = "Hol das Bierfass ab"
+        s.setze_zeit(60.0) }
+    else if k == 1 { s.gta.a.n = 3
+        s.gta.a.text = "Versenke 3 Boote"
+        s.setze_zeit(110.0) }
+    else if k == 2 { let l = s.nahe_boote(false)
+        if l.len() < 4 { s.auftrag_weg()
+            return }
+        let (_, i) = l[3]
+        let t = wahlu([T_GOLDYACHT, T_HAI, T_UFO, T_ENTE, T_TRAKTOR, T_SEMMEL, T_MASSKRUG, T_RENNER])
+        s.flotte.liste[i].typ = t
+        s.flotte.liste[i].gast.da = false
+        s.flotte.liste[i].rolle = RASER
+        s.flotte.liste[i].tempo = 0.45
+        s.flotte.liste[i].gesucht = true
+        s.flotte.liste[i].brand = 0.0
+        s.flotte.liste[i].hp = 1.0
+        s.gta.a.b = i
+        s.gta.a.typ = t
+        s.gta.a.text = "Klau ${TYP[t].name}"
+        s.setze_zeit(120.0) }
+    else if k == 3 { s.gta.a.n = 2
+        s.gta.a.text = "Spring 2-mal über eine Schanze (ab 1 Sekunde)"
+        s.setze_zeit(120.0)
+        s.ziel_rampe() }
+    else if k == 4 { s.gta.a.text = "Ärgere die Seepolizei: 3 Sterne holen" }
+    else { s.gta.a.n = 6
+        s.gta.a.w = zz() * ZPI
+        s.setze_ziel(px, pz)
+        s.naechstes_tor()
+        s.gta.a.text = "Wettrennen: noch 6 Tore"
+        s.setze_zeit(24.0) }
+    s.gross("Neuer Auftrag", s.gta.a.text, 2.8, "gelb")
+    s.klang0(7, 0.8)
+}
+/// erster Auftrag: Kapern lernen, bis es einmal geklappt hat
+fn Spiel.lernen(mut s: Spiel) needs { W } {
+    let i = s.gta.a.b
+    let gut = false
+    if i != NIX { let b = s.flotte.liste[i]
+        gut = !b.weg && b.sinkt == 0.0 && b.fahrer.da && b.brand == 0.0 }
+    if !gut { if i != NIX { s.flotte.liste[i].gesucht = false }
+        s.gta.a.b = NIX
+        for (_, k) in s.nahe_boote(false) { let b = s.flotte.liste[k]
+            if b.brand == 0.0 && b.typ != T_DISCO { s.gta.a.b = k
+                break } }
+        i = s.gta.a.b
+        if i == NIX { s.gta.a.ziel = false
+            return }
+        s.flotte.liste[i].rolle = RASER
+        s.flotte.liste[i].gesucht = true
+        s.flotte.liste[i].aktiv = false }
+    s.flotte.liste[i].tempo = 0.14
+    s.setze_ziel(s.flotte.liste[i].x, s.flotte.liste[i].z)
+    let n: u64 = if s.kandidat(0.0, NIX) != NIX { 1 } else { 0 }
+    if n != s.gta.a.nah { s.gta.a.nah = n
+        s.gta.a.text = if n == 0 { "Kapere ein Boot: Fahr ganz nah ran" } else if s.mobil { "Tippe jetzt auf „Boot kapern“" } else { "Drück jetzt E: Boot kapern" } } }
+/// Ziel erreicht
+fn Spiel.angekommen(mut s: Spiel) needs { G, W, Ton } {
+    let k = s.gta.a.art
+    if k == 0 { if s.gta.a.hat { s.geschafft(900.0, "Die Bar ist gerettet.")
+            return }
+        s.gta.a.hat = true
+        s.gta.a.text = "Bring das Bier zur Sail-in-Bar"
+        let (px, pz) = s.ich()
+        s.setze_zeit(25.0 + hypot(BAR_X - px, BAR_Z - pz) / 13.0)
+        s.setze_ziel(BAR_X + 16.0 * cos(1.2), BAR_Z + 16.0)
+        s.klang0(7, 1.0)
+        s.melde("Fass an Bord. Nicht schütteln!") }
+    else if k == 2 && s.gta.a.hat { if s.b.typ == s.gta.a.typ { s.geschafft(if s.b.typ == T_GOLDYACHT { 3000.0 } else { 1600.0 }, "Der Hehler nickt zufrieden.") } }
+    else if k == 5 { if s.gta.a.n > 0 { s.gta.a.n -= 1 }
+        s.klang0(7, 1.0)
+        let n = s.gta.a.n
+        if n == 0 { s.geschafft(1500.0, "Seerekord!")
+            return }
+        s.gta.a.text = "Wettrennen: noch $n ${if n > 1 { "Tore" } else { "Tor" }}"
+        s.setze_zeit(min(26.0, s.gta.a.zeit + 13.0))
+        s.naechstes_tor() } }
+fn Spiel.auftrag_schritt(mut s: Spiel, dt: f64) needs { G, W, Ton } {
+    if s.gta.sz.da { return }
+    if !s.gta.a.da { s.gta.auftrag_t -= dt
+        if s.gta.auftrag_t < 0.0 { s.neuer_auftrag() }
+        return }
+    if s.gta.a.art == 6 { s.lernen() }
+    if s.gta.a.art == 4 { let st = s.gta.sterne()
+        if !s.gta.a.hat && st >= 3 { s.gta.a.hat = true
+            s.gta.a.text = "Jetzt abhängen! Sterne wieder loswerden" }
+        if s.gta.a.hat && st == 0 { s.geschafft(2200.0, "Wie ein Aal.")
+            return } }
+    if s.gta.a.uhr { s.gta.a.zeit -= dt
+        if s.gta.a.zeit < 0.0 { s.gescheitert("Zu langsam. Der See wartet nicht.")
+            return } }
+    if s.gta.a.art == 2 && !s.gta.a.hat { let b = s.flotte.liste[s.gta.a.b]
+        s.setze_ziel(b.x, b.z)
+        if b.sinkt > 0.0 || b.weg || !b.gesucht { s.gescheitert("Das Boot ist weg.")
+            return } }
+    if s.gta.a.ziel { let (x, z) = s.ich()
+        if hypot(x - s.gta.a.x, z - s.gta.a.z) < 8.0 { s.angekommen() } }
+}
+
+// ---------- Takt
+pub fn Spiel.gta_update(mut s: Spiel, dt: f64) needs { G, W, Ton } {
+    s.gta.t += dt
+    let t = s.gta.t
+    s.gta.wurf_t += dt
+    s.gta.ruhe += dt
+    let lern = s.gta.a.da && s.gta.a.art == 6 && t < 120.0
+    s.gta.ruhig = if lern { 1.0 } else { 7.0 - t }
+    if t > s.gta.combo_t { s.gta.combo = 0 }
+    if s.gta.turbo_t > t { s.b.turbo = 1.0 }
+    s.b.akku = 1.0
+    if s.gta.sz.da { s.szene_schritt(dt) }
+    s.mollis(dt)
+    s.rampen_stoss(dt)
+    s.gta.sammel_t -= dt
+    if s.gta.sammel_t < 0.0 { s.gta.sammel_t = 0.08
+        s.einsammeln() }
+    if !s.gta.tot { s.auftrag_schritt(dt) }
+    s.atti_schritt(dt)
+    if s.gta.mollis < 3 { s.gta.nach_t += dt
+        if s.gta.nach_t > 6.0 { s.gta.nach_t = 0.0
+            s.gta.mollis += 1 } }
+    if s.gta.ruhe > 7.0 && s.gta.leben < 70.0 { s.gta.leben += dt * 4.0 }
+    if s.gta.rausch > 0.0 { s.gta.rausch -= dt
+        s.k.gier += sin(t * 1.7) * dt * 0.22
+        s.b.ruder += sin(t * 2.3) * dt * 0.9 }
+    // eigenes Boot brennt
+    if s.b.brand > 0.0 && !s.b.weg { s.b.brand -= dt * (if s.f.modus == 0 && abs(s.b.U) > 18.0 { 1.6 } else { 1.0 })
+        s.b.russ = min(0.85, s.b.russ + dt * 0.05)
+        let c = cos(s.b.th)
+        let si = sin(s.b.th)
+        s.fx.brand(dt, s.b.x - c * s.b.L * 0.28, s.b.y + 0.75, s.b.z + si * s.b.L * 0.28, 0.8, c * s.b.U, -si * s.b.U, 0.5)
+        s.b.hp = max(0.0, s.b.hp - dt * 0.030)
+        if s.f.modus == 0 && !s.gta.sz.da { s.verletzt(dt * 2.6, "Gut durch.") }
+        if s.b.hp < 0.25 { s.b.brand = max(s.b.brand, 1.0) } }
+    if s.b.hp <= 0.0 && !s.b.weg && !s.gta.sz.da { s.eigenes_kaputt(dt) }
+    if s.f.modus == 1 || s.f.modus == 2 { let da = !s.b.weg && hypot(s.b.x - s.f.x, s.b.z - s.f.z) < 60.0
+        s.gta.ohne = if da { 0.0 } else { s.gta.ohne + dt }
+        if s.gta.ohne > 9.0 && !s.gta.sz.da && s.f.modus == 2 { s.gta.ohne = 0.0
+            let x = s.f.x + 5.0
+            let z = s.f.z
+            s.neues_boot(false)
+            s.ort(x, z, zz() * ZPI)
+            s.euro(-min(s.gta.geld, 250.0), "Der Bootsverleih bringt dir ein neues Elektroboot.") } }
+    s.fahndung(dt)
+    // wer greift an: die naechsten paar
+    s.gta.ang_t -= dt
+    if s.gta.ang_t < 0.0 { s.gta.ang_t = 1.5
+        let n = if lern { 0 } else { (if s.mobil { 2 } else { 3 }) + min(3.0, t / 90.0).to_u64() }
+        let k: u64 = 0
+        for (_, i) in s.nahe_boote(true) { s.flotte.liste[i].aktiv = k < n && !s.flotte.liste[i].gesucht
+            k += 1 }
+        for q in 0..s.gta.boote.len() { let i = s.gta.boote[q]
+            if s.flotte.liste[i].weg && s.flotte.liste[i].rolle != POLIZEI && s.flotte.liste[i].wieder < t && i != s.gta.eigen { s.einsetzen(i, 300.0 + zz() * 250.0) } } }
+    // knapp vorbei
+    if s.f.modus == 0 && abs(s.b.U) > 15.0 { for q in 0..s.gta.boote.len() { let i = s.gta.boote[q]
+        let b = s.flotte.liste[i]
+        if b.weg || b.sinkt > 0.0 || b.knapp_t > t { continue }
+        let d = s.fern(i)
+        if d < 7.0 + TYP[b.typ].B * 0.5 && d > 3.2 { s.flotte.liste[i].knapp_t = t + 5.0
+            if t - b.letzt_ich > 2.0 { s.gta.geld += 40.0
+                s.melde("Knapp vorbei!  +40 €") } } } }
+    let k = if s.f.modus < 3 { s.kandidat(0.0, NIX) } else { NIX }
+    s.gta.hinweis = if s.gta.sz.da || s.mobil || k != NIX { "" } else if s.f.modus != 0 && !s.b.weg && hypot(s.f.x - s.b.x, s.f.z - s.b.z) < 6.5 { "E: Einsteigen" } else { "" }
+    s.lockt(k)
+    // Feuerschein am eigenen Boot und Blitz einer Explosion
+    if !s.mobil { s.gta.blitz = max(0.0, s.gta.blitz - dt * 2.2)
+        if s.gta.blitz > 0.0 { let q = s.gta.licht.minus(s.kam.ort)
+            s.gta.licht_st = s.gta.blitz * 900.0 * min(1.0, q.dot(q) / 200.0) }
+        else if s.b.brand > 0.0 && !s.b.weg { s.gta.licht_st = (if s.k.sicht { 0.10 } else { 0.6 }) * (60.0 + 30.0 * sin(t * 23.0) + 20.0 * zz())
+            s.gta.licht = v3(s.b.x - cos(s.b.th) * s.b.L * 0.3, s.b.y + 1.9, s.b.z + sin(s.b.th) * s.b.L * 0.3) }
+        else { s.gta.licht_st = 0.0 } }
+    s.gta.hud_t -= dt
+    if s.gta.hud_t < 0.0 { s.gta.hud_t = 0.15
+        W.klasse("pAus", "lockt", an01(k != NIX))
+        W.klasse("gRaus", "lockt", an01(k != NIX))
+        let pt = if k != NIX { "Kapern" } else if s.f.modus == 0 { "Raus" } else { "Boot" }
+        W.text("#pAus b", pt)
+        W.text("#gRaus span", pt)
+        s.hud() }
+    s.gta_anzeige()
+}
+/// Boot ist hin: erst Warnung, dann Knall
+fn Spiel.eigenes_kaputt(mut s: Spiel, dt: f64) needs { G, W, Ton } {
+    s.gta.knall += dt
+    if s.gta.knall - dt <= 0.0 && s.f.modus == 0 { s.gross("Raus da!", if s.mobil { "Tippe auf „Raus“ und kapere ein anderes Boot" } else { "Drück E und kapere ein anderes Boot" }, 2.4, "rot")
+        s.klang0(8, 1.0) }
+    s.b.brand = 1.0
+    if s.gta.knall <= 3.4 { return }
+    s.fx.explosion(s.b.x, 0.5, s.b.z, 1.3)
+    s.klang(2, s.b.x, s.b.z, 1.8)
+    s.k.ruettel = 1.2
+    s.b.weg = true
+    s.b.brand = 0.0
+    s.b.U = 0.0
+    s.gta.knall = 0.0
+    s.gta.ohne = 0.0
+    if s.f.modus == 0 { s.f.x = s.b.x
+        s.f.z = s.b.z
+        s.figur_modus(2)
+        s.f.y = -1.0
+        s.verletzt(75.0, "Mit dem Boot in die Luft gegangen.") } }
+fn Spiel.fahndung(mut s: Spiel, dt: f64) needs { G, W, Ton } {
+    let nah: f64 = 1e9
+    let ist: u64 = 0
+    let frei = NIX
+    for i in s.gta.boote { let b = s.flotte.liste[i]
+        if b.rolle != POLIZEI { continue }
+        if b.weg { frei = i
+            continue }
+        if b.sinkt > 0.0 { continue }
+        ist += 1
+        if b.fahrer.da { nah = min(nah, s.fern(i)) } }
+    s.gta.sicht = nah < 130.0
+    if s.gta.fahnd > 0.0 { s.gta.fahnd = max(0.0, s.gta.fahnd - dt * (if s.gta.sicht { 0.012 } else { 0.085 })) }
+    let st = s.gta.sterne()
+    if ist < st { s.gta.pol_t -= dt
+        if s.gta.pol_t < 0.0 { s.gta.pol_t = 3.5
+            if frei != NIX { s.einsetzen(frei, 210.0 + zz() * 90.0) } } }
+    if nah < 9.0 && abs(s.b.U) < 2.0 && st > 0 && s.f.modus != 3 && !s.gta.tot { s.gta.fest += dt
+        if s.gta.fest > 3.0 { s.gta.fest = 0.0
+            s.gta_ende("Verhaftet", "Falschparken, Bootsdiebstahl, zu laute Musik.", true) } }
+    else { s.gta.fest = 0.0 }
+    s.gta.pol_nah = nah
+}
+/// grosser Hinweis am Boot: in Reichweite als Knopf, sonst mit der Entfernung
+fn Spiel.lockt(mut s: Spiel, k: u64) needs { W } {
+    if k != NIX { s.gta.letzt_k = k
+        s.gta.letzt_kt = s.gta.t }
+    let ruht = s.gta.sz.da || s.gta.tot
+    let b = if ruht { NIX } else { k }
+    let nah = b != NIX
+    let lern = s.gta.a.da && s.gta.a.art == 6
+    if b == NIX && !ruht && (lern || s.f.modus == 2 || s.b.hp < 0.35) { b = if lern && s.gta.a.b != NIX { s.kandidat(120.0, s.gta.a.b) } else { s.kandidat(45.0, NIX) } }
+    W.klasse("gKapern", "an", an01(b != NIX))
+    W.klasse("gKapern", "nah", an01(nah))
+    if b == NIX { return }
+    let q = s.flotte.liste[b]
+    let t = if !nah { "Näher ran zum Kapern: ${fest(max(1.0, std.f64.ceil(s.gta.kd)), 0)} m" } else if b == s.gta.eigen { "Zurück in dein Boot" } else if q.leer || !(q.fahrer.da || q.ruderer.da) { "Boot nehmen" } else { "Boot kapern" }
+    W.text("#gKapern span", t)
+    let (da, x0, y0) = s.schirm(q.x, 2.6 + q.hy, q.z)
+    let hoch = s.ch > s.cw
+    let x = klemm(if da { x0 } else { s.cw / 2.0 }, 130.0, max(131.0, s.cw * (if s.mobil && !hoch { 0.60 } else { 1.0 }) - 130.0))
+    let y = max(s.ch * (if hoch { 0.36 } else if s.mobil { 0.53 } else { 0.44 }), min(s.ch * 0.62, if da { y0 } else { s.ch * 0.4 }))
+    W.stil("gKapern", "transform", "translate(${fest(x, 1)}px,${fest(y, 1)}px) translate(-50%,-100%)")
+    if nah && s.gta.gross_gelb { s.gta.gross_gelb = false
+        W.klasse("gGross", "an", 0) }
+}
+fn Spiel.gta_anzeige(mut s: Spiel) needs { W } {
+    if s.gta.gross_bis > 0.0 && s.uhr > s.gta.gross_bis { s.gta.gross_bis = 0.0
+        W.klasse("gGross", "an", 0) }
+    if s.gta.radio_bis > 0.0 && s.uhr > s.gta.radio_bis { s.gta.radio_bis = 0.0
+        W.klasse("gRadio", "an", 0) }
+    if s.gta.glut_bis > 0.0 && s.uhr > s.gta.glut_bis { s.gta.glut_bis = 0.0
+        W.stil("gGlut", "opacity", "") }
+    let j: u64 = 0
+    while j < s.gta.blasen.len() { let q = s.gta.blasen[j]
+        let x: f64 = 0.0
+        let y: f64 = 0.0
+        let z: f64 = 0.0
+        let an = s.gta.t < q.bis
+        if q.boot != NIX { let b = s.flotte.liste[q.boot]
+            if b.weg { an = false }
+            x = b.x
+            y = 2.5 + b.hy
+            z = b.z }
+        else { let da = false
+            for m in s.flotte.leute { if m.nr == q.wer { da = true
+                x = m.x
+                y = if m.nass { 1.0 } else { 2.5 }
+                z = m.z } }
+            if !da { an = false } }
+        let (v, sx, sy) = s.schirm(x, y, z)
+        let zeig = an && v && hypot(x - s.kam.ort.x, z - s.kam.ort.z) < 90.0
+        W.klasse("gB${q.e}", "an", an01(zeig))
+        if zeig { W.stil("gB${q.e}", "transform", "translate(${fest(sx, 1)}px,${fest(sy, 1)}px) translate(-50%,-100%)") }
+        if s.gta.t >= q.bis { let _ = try s.gta.blasen.swap_remove(j) } else { j += 1 } }
+    let z = if s.f.modus == 3 || s.gta.tot { NIX } else { s.zielen() }
+    let ok = false
+    if z != NIX { let b = s.flotte.liste[z]
+        let (v, x, y) = s.schirm(b.x, 0.9 + b.hy, b.z)
+        ok = v
+        if v { W.stil("gZiel", "transform", "translate(${fest(x, 1)}px,${fest(y, 1)}px)") } }
+    W.klasse("gZiel", "an", an01(ok))
+    W.klasse("gPfeil", "an", an01(s.gta.a.da && s.gta.a.ziel))
+    if s.gta.a.da && s.gta.a.ziel { let (x, y) = s.ich()
+        let dx = s.gta.a.x - x
+        let dz = s.gta.a.z - y
+        let d = hypot(dx, dz)
+        let g = s.kam.vor()
+        W.stil("gPfeil", "--w", "${fest(atan2(g.x * dz - g.z * dx, g.x * dx + g.z * dz), 3)}rad")
+        W.text("#gPfeil b", if d > 950.0 { "${fest(d / 1000.0, 1)} km" } else { "${fest(floor(d / 10.0 + 0.5) * 10.0, 0)} m" }) }
+}
+/// was der GTA-Modus zusaetzlich in die Flotte stellt
+pub fn Spiel.gta_zeichne(mut s: Spiel) needs { W } {
+    let T = s.T
+    let C = s.kam.ort
+    for m in s.gta.w { s.flotte.dazu1(s.flotte.molotow, m4trs(v3(m.x, m.y, m.z), qxyz(m.w, m.w * 0.4, 0.0), v3(1.5, 1.5, 1.5))) }
+    if s.gta.wurf_t < 0.43 && !s.gta.sz.da { let h = s.hand_ort()
+        s.flotte.dazu1(s.flotte.molotow, m4trs(v3(h.x, h.y + 0.06, h.z), Q {}, v3(1.25, 1.25, 1.25)))
+        if zz() < 0.5 { s.fx.neu(Teil { a: FEUER, x: h.x, y: h.y + 0.30, z: h.z, vy: 0.6, gr: 0.13, L: 0.25, bis: 0.04 }) } }
+    for k in s.gta.kisten { if hypot(k.x - C.x, k.z - C.z) < 420.0 { s.flotte.dazu1(s.flotte.kiste, m4trs(v3(k.x, s.see.hoehe(k.x, k.z, T) * 0.8 + 0.05, k.z), qxyz(0.06 * sin(T * 1.3 + k.th), k.th + T * 0.15, 0.06 * sin(T * 1.7 + k.th)), v3(1.25, 1.25, 1.25))) } }
+    for r in s.gta.rampen { if hypot(r.x - C.x, r.z - C.z) < 1200.0 { s.flotte.dazu1(s.flotte.rampe, m4tq(v3(r.x, 0.05 * sin(T + r.x), r.z), qy(r.th))) } }
+    if s.gta.sz.da && s.gta.sz.opfer == 1 { let m = s.gta.sz.fahrer
+        s.flotte.dazu(s.flotte.gs[wer_ist(m) * 6 + 2], m4tq(s.gta.sz.op, qyzx(0.0, s.gta.sz.oth, s.gta.sz.kipp)), m.hemd, m.haar, m.hose, [0.0; 4], 0.0) }
+    // eigenes Elektroboot treibt herrenlos
+    if s.b.typ != 0 { s.eigen.boot_an = false
+        if s.gta.eigen != NIX { let e = s.flotte.liste[s.gta.eigen]
+            s.eigen.boot_an = !e.weg && e.sinkt <= 11.0
+            let si = min(1.0, e.sinkt / 11.0)
+            s.eigen.q = qyzx(0.02 * sin(T * 1.5) + si * 0.5, e.th, 0.015 * sin(T * 1.1) - si * 0.6)
+            s.eigen.ort = v3(e.x, s.see.hoehe(e.x, e.z, T) * 0.7 - si * si * 3.4, e.z)
+            s.eigen.russ = e.russ } }
+}
+pub fn Spiel.saeule_zeichne(s: Spiel, R: V3) needs { G } {
+    if !s.gta.an || !s.gta.a.da || !s.gta.a.ziel || s.gta.sz.da { return }
+    let a = s.gta.a.art
+    let am = a == 6 || (a == 2 && !s.gta.a.hat)
+    let (x, z) = s.ich()
+    if am && hypot(x - s.gta.a.x, z - s.gta.a.z) < 22.0 { return }
+    let o = v3(s.gta.a.x, 0.0, s.gta.a.z).minus(s.kam.ort)
+    G.nutze(s.gta.p_saeule)
+    G.f4(s.gta.l_saeule[0], o.x, o.y, o.z, if am { 0.45 } else { 1.0 })
+    G.f1(s.gta.l_saeule[1], s.gta.t)
+    G.elemente_n0(DREI, 168, 1) }
+/// Sirene (an, Entfernung, Seite) und Feuer (Entfernung)
+pub fn Gta.ton(g: Gta, s: Spiel) -> [f64; 4] {
+    if !g.an { return [0.0, 1e9, 0.0, 1e9] }
+    let fe: f64 = if s.b.brand > 0.0 && !s.b.weg { 3.0 } else { 1e9 }
+    let (x, z) = s.ich()
+    for i in g.boote { if s.flotte.liste[i].brand > 0.0 { fe = min(fe, s.fern(i)) } }
+    for (a, b, _) in g.pf { fe = min(fe, hypot(a - x, b - z)) }
+    [if g.sterne() > 0 && g.pol_nah < 400.0 { 1.0 } else { 0.0 }, g.pol_nah, 0.0, fe]
+}
+fn Spiel.punkt(s: Spiel, c: u32, x: f64, z: f64, r: f64, f: str) needs { Z } { let (a, b) = karte_ort(x, z)
+    Z.fuell(c, f)
+    Z.neu(c)
+    Z.ring(c, a, b, r)
+    Z.male(c, 1) }
+pub fn Spiel.gta_karte(s: Spiel, c: u32) needs { Z } {
+    for i in s.gta.boote { let b = s.flotte.liste[i]
+        if b.weg || b.sinkt > 0.0 || !b.fahrer.da { continue }
+        let pol = b.rolle == POLIZEI
+        s.punkt(c, b.x, b.z, if pol { 4.0 } else { 2.4 }, if pol { if rest(s.gta.t * 3.0, 1.0) < 0.5 { "#ff4030" } else { "#4a8cff" } } else if b.aktiv { "#ff7a4d" } else { "#e9f4f5" }) }
+    for r in s.gta.rampen { s.punkt(c, r.x, r.z, 2.0, "#ffcf3f") }
+    if s.gta.a.da && s.gta.a.ziel { let (a, b) = karte_ort(s.gta.a.x, s.gta.a.z)
+        Z.strich(c, "#ffcf3f", 4.0)
+        Z.neu(c)
+        Z.ring(c, a, b, 8.0 + 2.0 * sin(s.gta.t * 5.0))
+        Z.male(c, 2) }
+    if s.gta.atti.da { s.punkt(c, s.gta.atti.x, s.gta.atti.z, 6.0, "#46d07a") }
+}

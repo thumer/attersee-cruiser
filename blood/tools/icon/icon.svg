@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<defs>
+<linearGradient id="h" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff7a4d"/><stop offset=".45" stop-color="#ffb35c"/><stop offset="1" stop-color="#ffe2a0"/></linearGradient>
+<linearGradient id="w" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#25c9c4"/><stop offset=".5" stop-color="#0a8f9c"/><stop offset="1" stop-color="#04384a"/></linearGradient>
+<linearGradient id="r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b2e40"/><stop offset="1" stop-color="#07121c"/></linearGradient>
+<radialGradient id="s"><stop offset="0" stop-color="#fffbe8"/><stop offset="1" stop-color="#fff0b8"/></radialGradient>
+</defs>
+<rect width="512" height="300" fill="url(#h)"/>
+<circle cx="318" cy="176" r="74" fill="url(#s)"/>
+<path d="M0 262 L58 206 L96 232 L150 160 L204 222 L238 196 L300 254 L352 214 L398 244 L446 190 L512 244 V310 H0Z" fill="#a5574f" opacity=".55"/>
+<path d="M0 286 L70 246 L132 270 L206 240 L290 276 L372 250 L440 274 L512 252 V320 H0Z" fill="#5b3547" opacity=".75"/>
+<rect y="284" width="512" height="228" fill="url(#w)"/>
+<path d="M262 300h112M282 314h76M250 288h136" stroke="#fff3c4" stroke-width="7" stroke-linecap="round" opacity=".75"/>
+<!-- Boot, Bug nach rechts, leicht angehoben -->
+<g transform="rotate(-9 250 330)">
+<path d="M84 300 C160 292 300 288 446 270 C424 322 380 362 318 372 L112 372 C94 352 84 326 84 300Z" fill="url(#r)"/>
+<path d="M84 300 C160 292 300 288 446 270 L436 288 C300 306 170 310 87 318Z" fill="#fff"/>
+<path d="M98 346 C200 344 320 340 404 326" stroke="#2fd3cf" stroke-width="8" fill="none" stroke-linecap="round"/>
+<path d="M242 290 L292 236 C322 240 344 256 356 281Z" fill="#0d2536" opacity=".92"/><path d="M292 236 C322 240 344 256 356 281" stroke="#fff" stroke-width="7" fill="none" stroke-linecap="round"/>
+<path d="M112 296 C116 270 128 264 150 264 L196 264 C208 268 212 280 214 291Z" fill="#fff"/>
+<circle cx="232" cy="238" r="19" fill="#ffd9b0"/><path d="M212 236 a20 20 0 0 1 40 -4 l-6 0 a40 40 0 0 0 -34 4z" fill="#2b1b16"/><path d="M208 294 C208 270 218 260 234 260 C248 262 254 276 256 290Z" fill="#ff5a3c"/>
+</g>
+<!-- Gischt -->
+<path d="M0 420 C70 372 130 398 196 392 C270 386 318 368 372 352 C352 392 300 424 236 432 C300 436 372 420 436 392 C404 446 316 474 220 470 C130 466 70 440 0 474Z" fill="#fff"/>
+<path d="M0 440 C80 400 150 420 214 414 M40 466 C120 440 180 452 246 450" stroke="#25c9c4" stroke-width="8" fill="none" stroke-linecap="round" opacity=".6"/>
+<circle cx="404" cy="350" r="9" fill="#fff"/><circle cx="430" cy="366" r="6" fill="#fff"/><circle cx="462" cy="384" r="8" fill="#fff"/>
+</svg>

@@ -1,6 +1,6 @@
 name: Veröffentlichen
 on:
-  push: { branches: [main] }
+  push: { branches: [main], paths-ignore: ['blood/**', 'pc/**', '.github/workflows/deploy-blood.yml'] }
   workflow_dispatch:
 permissions: { contents: read, id-token: write }
 concurrency: { group: deploy, cancel-in-progress: true }

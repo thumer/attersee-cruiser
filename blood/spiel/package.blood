@@ -1,0 +1,7 @@
+Package {
+    name: "cruiser"
+    ffi: Ffi {
+        symbols: ["js_*", "e_*"]
+        common: Link { ld_flags: ["--allow-undefined"] }
+    }
+}

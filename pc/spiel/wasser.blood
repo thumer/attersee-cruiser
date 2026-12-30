@@ -1,0 +1,434 @@
+// Seeoberflaeche: Windwellen, physikalische Bugwelle (Spektralverfahren auf der Grafikkarte, FFT mit Radix 4),
+// Spiegelung, Brechung, Absorption, Schaum
+namespace cruiser
+
+const NV: u64 = 12
+const NW: u64 = 30
+const G_WELLEN: str = r#"
+layout(std140) uniform Wellen { vec4 uW[12]; vec4 uPh[12]; vec4 uFenster; };
+"#
+const FFT_KOPF: str = r#"
+in vec2 vUv; uniform float N, L; vec2 kv(){ vec2 n = floor(gl_FragCoord.xy); n -= step(N*.5, n)*N; return n*6.2831853/L; } vec2 cm(vec2 a, vec2 b){ return vec2(a.x*b.x-a.y*b.y, a.x*b.y+a.y*b.x); }
+"#
+const SCHRITT_FS: str = r#"
+uniform sampler2D Z; uniform vec2 dO; uniform float dt, mu; uniform vec4 q[7]; void main(){ vec2 K = kv(); float kk = dot(K, K), a = sqrt(kk); if (kk < 1e-9) { gl_FragColor = vec4(0.); return; } vec4 s = texelFetch(Z, ivec2(gl_FragCoord.xy), 0); float w = sqrt(9.81*a+7.3e-5*a*kk); float ph = dot(K, dO); vec2 e = vec2(cos(ph), sin(ph)); vec2 h = cm(s.xy, e), v = cm(s.zw, e); vec2 p = vec2(0.); for (int i = 0; i < 7; i++) { float g = kk*q[i].w*q[i].w*.5; if (g > 24.) continue; float t = -dot(K, q[i].xy); p += q[i].z*6.2831853*q[i].w*q[i].w/(L*L)*exp(-g)*vec2(cos(t), sin(t)); }
+  vec2 g = h+p; float c = cos(w*dt), S = sin(w*dt); vec2 g2 = g*c+v/w*S; vec2 v2 = -g*w*S+v*c; float d = exp(-(mu+.00035*kk)*dt); gl_FragColor = vec4((g2-p)*d, v2*d); }
+"#
+const START_FS: str = r#"
+uniform sampler2D Z; uniform vec4 q[7]; void main(){ vec2 K = kv(); vec2 h = texelFetch(Z, ivec2(gl_FragCoord.xy), 0).xy; float kk = dot(K, K); for (int i = 0; i < 7; i++) { float g = kk*q[i].w*q[i].w*.5; if (g > 24.) continue; float t = -dot(K, q[i].xy); h += .92*q[i].z*6.2831853*q[i].w*q[i].w/(L*L)*exp(-g)*vec2(cos(t), sin(t)); } vec2 hx = vec2(-h.y, h.x)*K.x, hy = vec2(-h.y, h.x)*K.y; gl_FragColor = vec4(h.x-hx.y, h.y+hx.x, hy); }
+"#
+/// ein Schritt nach Stockham: fasst vier (oder zwei) Teile zusammen
+const FFT4_FS: str = r#"
+uniform sampler2D T; uniform int n, sub; uniform bool hor; vec4 cm2(vec2 t, vec4 b){ return vec4(t.x*b.x-t.y*b.y, t.x*b.y+t.y*b.x, t.x*b.z-t.y*b.w, t.x*b.w+t.y*b.z); }
+void main(){ ivec2 g = ivec2(gl_FragCoord.xy); int i = hor ? g.x : g.y, o = hor ? g.y : g.x, q = sub/4, e = (i/sub)*q+i%q, v = n/4; vec4 a = texelFetch(T, hor ? ivec2(e, o) : ivec2(o, e), 0), b = texelFetch(T, hor ? ivec2(e+v, o) : ivec2(o, e+v), 0), c = texelFetch(T, hor ? ivec2(e+2*v, o) : ivec2(o, e+2*v), 0), d = texelFetch(T, hor ? ivec2(e+3*v, o) : ivec2(o, e+3*v), 0);
+  float w = 6.2831853*float(i%sub)/float(sub); gl_FragColor = a+cm2(vec2(cos(w), sin(w)), b)+cm2(vec2(cos(2.*w), sin(2.*w)), c)+cm2(vec2(cos(3.*w), sin(3.*w)), d); }
+"#
+const FFT2_FS: str = r#"
+uniform sampler2D T; uniform int n, sub; uniform bool hor; void main(){ ivec2 g = ivec2(gl_FragCoord.xy); int i = hor ? g.x : g.y, o = hor ? g.y : g.x, q = sub/2, e = (i/sub)*q+i%q; vec4 a = texelFetch(T, hor ? ivec2(e, o) : ivec2(o, e), 0), b = texelFetch(T, hor ? ivec2(e+n/2, o) : ivec2(o, e+n/2), 0); float w = 6.2831853*float(i%sub)/float(sub); vec2 t = vec2(cos(w), sin(w)); gl_FragColor = a+vec4(t.x*b.x-t.y*b.y, t.x*b.y+t.y*b.x, t.x*b.z-t.y*b.w, t.x*b.w+t.y*b.z); }
+"#
+const RAUS_FS: str = r#"
+in vec2 vUv; uniform sampler2D T; void main(){ vec2 d = min(vUv, 1.-vUv); float r = smoothstep(.0, .10, min(d.x, d.y)); gl_FragColor = vec4(texelFetch(T, ivec2(gl_FragCoord.xy), 0).xyz*r, 1.); }
+"#
+const RAUS2_FS: str = r#"
+uniform sampler2D T; void main(){ vec3 a = texelFetch(T, ivec2(gl_FragCoord.xy), 0).xyz/64.; gl_FragColor = vec4(a, dot(a.yz, a.yz)); }
+"#
+const KSTART_FS: str = r#"
+uniform sampler2D Z; uniform float t; void main(){ vec2 K = kv(); float k = length(K); vec4 z = texelFetch(Z, ivec2(gl_FragCoord.xy), 0); float w = mod(sqrt(9.81*k+7.3e-5*k*k*k)*t, 6.2831853); vec2 e = vec2(cos(w), sin(w)); vec2 h = vec2(z.x*e.x+z.y*e.y, z.y*e.x-z.x*e.y)+vec2(z.z*e.x-z.w*e.y, z.w*e.x+z.z*e.y); vec2 a = vec2(-h.y, h.x)*K.x, b = vec2(-h.y, h.x)*K.y; gl_FragColor = vec4(h.x-a.y, h.y+a.x, b); }
+"#
+const SCHAUM_FS: str = r#"
+in vec2 vUv; uniform sampler2D T; uniform vec2 dO, bug, heck, vor; uniform float L, dt, prop, gischt, N, tempo; float seg(vec2 p, vec2 a, vec2 b){ vec2 q = p-a, d = b-a; return length(q-d*clamp(dot(q, d)/dot(d, d), 0., 1.)); }
+void main(){ vec2 u = vUv+dO/L; float e = 1./N; vec4 s = texture2D(T, u); vec4 n = (texture2D(T, u+vec2(e, 0.))+texture2D(T, u-vec2(e, 0.))+texture2D(T, u+vec2(0., e))+texture2D(T, u-vec2(0., e)))*.25; s = mix(s, n, clamp(dt*2.2, 0., .5)); if (min(min(u.x, u.y), min(1.-u.x, 1.-u.y)) < 0.) s = vec4(0.); vec2 p = vUv*L; vec2 nor = vec2(-vor.y, vor.x);
+  s.x *= exp(-dt*.55); s.y *= exp(-dt*.12); if (length(p-heck) < 9.) { float h = smoothstep(.75, .15, length(p-heck)); s.x += h*prop*dt*3.6*(1.+tempo*.26); s.y += h*prop*dt*3.*(1.+tempo*.12); vec2 m = mix(heck, bug, .62); float se = min(seg(p, bug, m+nor*.95), seg(p, bug, m-nor*.95)); s.x += smoothstep(.34, .06, se)*gischt*dt*3.2*(1.+tempo*.10); float s2 = min(seg(p, m+nor*1.0, heck+nor*1.15), seg(p, m-nor*1.0, heck-nor*1.15)); s.x += smoothstep(.30, .05, s2)*gischt*dt*1.3*(1.+tempo*.14); } gl_FragColor = vec4(min(s.xy, vec2(1.3)), 0., 1.); }
+"#
+const SEE_VS: str = r#"
+layout(location = 0) in vec3 aP; uniform sampler2D uWelle; out vec3 vR; out vec2 vX;
+void main(){ vec2 x = uC.xz+aP.xz; float r = aP.y, h = 0.; float z = r*.03; if (r < 6000.) { for (int i = 0; i < 12; i++) { float k = length(uW[i].xy), w = smoothstep(1.6, .5, z*k); if (w > 0.) h += uW[i].w*sin(dot(uW[i].xy, x)-uW[i].z*uT+uPh[i].x)*w; } vec2 f = (vec2(x.x, -x.y)-uFenster.xy)/uFenster.z; if (f.x > 0. && f.y > 0. && f.x < 1. && f.y < 1.) h += textureLod(uWelle, f, 0.).x; h *= smoothstep(6000., 1500., r); } vX = x; vR = vec3(aP.x, h-uC.y, aP.z); gl_Position = REL(vR); }
+"#
+/// STUFEN = Proben der rauen Spiegelung
+const SEE_FS: str = r#"
+uniform sampler2D uSzene, uTiefe, uSpiegel, uRausch, uSchaum, uWelle, uSpT, uK1, uK2, uGischtT; uniform vec2 uKL, uGroesse; uniform mat4 uInvS, uVPs, uInvVP, uBootI; in vec3 vR; in vec2 vX;
+vec3 welt(vec2 uv, float d){ vec4 p = uInvVP*vec4(uv*2.-1., d*2.-1., 1.); return p.xyz/p.w; }
+float hw(float s){ return s < .1 || s > 6.28 ? 0. : 1.0*pow(clamp((6.30-s)/3.1, 0., 1.), .62)*smoothstep(.0, .25, s); }
+void main(){ vec3 bl = (uBootI*vec4(vR, 1.)).xyz; if (abs(bl.z) < hw(bl.x+3.05)-.035 && bl.y < .6 && bl.y > -.05) discard;
+  float wy = vR.y+uC.y; vec3 V = -vR; float D = length(V); V /= D; vec2 dX = dFdx(vX), dY = dFdy(vX); float fw = max(length(dX), length(dY)); vec2 s = vec2(0.); float rest = 0.; float boe = .72+.55*texture2D(uRausch, vX*.0021+uT*.0006).a*texture2D(uRausch, vX.yx*.00083).a*1.7;
+  for (int i = 0; i < 12; i++) { vec2 K = uW[i].xy; float k = length(K), w = smoothstep(2.4, .7, fw*k); float a = uW[i].w*k; if (w > 0.) s += K*uW[i].w*cos(dot(K, vX)-uW[i].z*uT+uPh[i].x)*w; rest += a*a*.5*(1.-w*w); }
+  float mss = .0022+.0285*uWindst+.012*uWindst*uWindst; vec4 k1 = texture2D(uK1, vX*uKL.x), k2 = texture2D(uK2, vX*uKL.y), k3 = texture2D(uK2, vec2(vX.x*.8+vX.y*.6, vX.y*.8-vX.x*.6)*uKL.y*.31); float A1 = mss*.42*boe*boe, A2 = mss*.40*boe*boe, A3 = mss*.16*boe*boe;
+  s += k1.yz*sqrt(A1)+k2.yz*sqrt(A2)+vec2(k3.y*.8-k3.z*.6, k3.z*.8+k3.y*.6)*sqrt(A3); rest += max(k1.w-dot(k1.yz, k1.yz), 0.)*A1+max(k2.w-dot(k2.yz, k2.yz), 0.)*A2+max(k3.w-dot(k3.yz, k3.yz), 0.)*A3; vec2 sr = s;
+  vec2 f = (vec2(vX.x, -vX.y)-uFenster.xy)/uFenster.z; float sch = 0., bl_ = 0.; if (f.x > 0. && f.y > 0. && f.x < 1. && f.y < 1.) { vec3 w = textureLod(uWelle, f, 0.).xyz; s += vec2(w.y, -w.z); sr += vec2(w.y, -w.z); vec2 c = textureLod(uSchaum, f, 0.).xy; if (c.x+c.y > .002) { float a1 = textureGrad(uRausch, vX*.17-uT*.006, dX*.17, dY*.17).a, a2 = textureGrad(uRausch, vX.yx*.53, dX.yx*.53, dY.yx*.53).a; vec2 wz = k1.yz*.05; float t1 = textureGrad(uGischtT, vX*.21+wz+uT*.004, dX*.21, dY*.21).r, t2 = textureGrad(uGischtT, vec2(vX.x*.6-vX.y*.8, vX.y*.6+vX.x*.8)*.53-uT*.006+wz*2., dX*.53, dY*.53).r, tx = t1*.60+t2*.40; float dichte = clamp(c.x*(.42+.5*a1+.22*a2), 0., 1.05); sch = smoothstep(1.-dichte*1.02, 1.30-dichte*1.02, tx)*smoothstep(.02, .22, c.x); sch *= .72+.36*tx; sch = mix(sch, dichte*.62, smoothstep(.15, .6, fw)); bl_ = 1.-exp(-c.y*2.3-c.x*2.6); s += ((textureGrad(uRausch, vX*1.3+uT*.09, dX*1.3, dY*1.3).xy-.5)+(textureGrad(uRausch, vX*.47-uT*.06, dX*.47, dY*.47).yx-.5))*c.x*.75; } }
+  vec3 N = normalize(vec3(-s.x, 1., -s.y)); float nv = dot(N, V); if (uUnter < .5 && nv < .04) { N = normalize(N+V*(.04-nv)); nv = max(dot(N, V), .02); }
+  vec2 uv = gl_FragCoord.xy/uGroesse; float d0 = textureLod(uTiefe, uv, 0.).x; vec3 g0 = welt(uv, d0); float th0 = length(g0-vR);
+  if (uUnter > .5) { vec3 R = refract(-V, -N, 1.33); vec3 c = dot(R, R) > .01 ? himmel(vec3(R.x, max(R.y, .01), R.z))*.9 : vec3(.01, .07, .08); float t = exp(-D*.12); gl_FragColor = vec4(mix(uHorizont*vec3(.01, .11, .13), c, t), 1.); return; }
+  vec3 Nb = normalize(vec3(-sr.x, 1., -sr.y)); vec2 off = (uV*vec4(Nb-vec3(0., 1., 0.), 0.)).xy*.42*clamp(th0*.30, 0., 1.)*clamp(3.2/(D+.6), .0, 1.); { vec3 b1 = abs(bl); off *= smoothstep(0., 1.6, max(b1.x-3.05, b1.z-1.05)); } vec2 ur = clamp(uv+off, vec2(.001), vec2(.999)); float d1 = textureLod(uTiefe, ur, 0.).x; vec3 g1 = welt(ur, d1); if (length(g1) < D) { ur = uv; g1 = g0; } float th = length(g1-vR);
+  vec3 ab = vec3(.44, .078, .070), st = vec3(.0075, .027, .033); vec3 tr = exp(-(ab+st)*th); vec3 licht = uSonnenfarbe*.26*clamp(uSonne.y*1.3+.1, 0., 1.)+uHorizont*.55+uZenit*.45; vec3 tief = st/(ab+st)*licht*vec3(.60, .40, .335); vec3 unten = textureLod(uSzene, ur, 0.).rgb*tr+tief*(1.-tr); { vec3 b2 = (uBootI*vec4(g1, 1.)).xyz; float imB = smoothstep(3.7, 3.3, abs(b2.x))*smoothstep(1.5, 1.2, abs(b2.z))*step(b2.y, .4); unten = mix(unten, tief*1.05+licht*vec3(.004, .020, .021), imB*(1.-.55*exp(-max(vR.y-g1.y, 0.)*7.))); } unten = mix(unten, licht*vec3(.17, .39, .39)*(.8+.35*bl_), bl_*.96);
+  float rg = sqrt(rest*1.0+.00002); vec3 Nr = normalize(N+V*rg*.55*smoothstep(.35, .02, V.y)); vec3 R = reflect(-V, Nr); R.y = abs(R.y); vec3 hi = himmel(normalize(vec3(R.x, R.y+rg*.35, R.z))); vec4 q0 = uVPs*vec4(vR, 1.); vec2 u0 = clamp(q0.xy/q0.w*.5+.5, .002, .998); float LR = 60.; for (int k = 0; k < 2; k++) { float zs = textureLod(uSpT, u0, 0.).x; vec4 w0 = uInvS*vec4(u0*2.-1., zs*2.-1., 1.); LR = clamp(length(w0.xyz/w0.w-vR), .15, 6000.); vec4 q = uVPs*vec4(vR+R*LR, 1.); if (k == 0) u0 = clamp(q.xy/q.w*.5+.5, .002, .998); }
+  vec3 refl = vec3(0.); float gw = 0.; for (int k = 0; k < STUFEN; k++) { float t = SCHRITT, g = exp(-t*t*.55); vec3 Rk = normalize(vec3(R.x, max(R.y+rg*t*1.25*smoothstep(4., 60., LR), .012), R.z)); vec4 q = uVPs*vec4(vR+Rk*LR, 1.); vec2 us = q.xy/q.w*.5+.5; float ok = step(0., q.w)*smoothstep(0., .02, us.x)*smoothstep(1., .98, us.x)*smoothstep(0., .02, us.y)*smoothstep(1., .96, us.y); refl += g*mix(hi, textureLod(uSpiegel, us, 0.).rgb, ok); gw += g; } refl /= gw;
+  float F = .02+.98*pow(1.-max(dot(Nr, V), 0.), 5.); F = mix(F, F*.72, smoothstep(.0, .2, rg)); vec3 c = mix(unten, refl, F);
+  vec3 H = normalize(V+uSonne); float a2 = max(rest*.9, .00045+.0003*D/60.); float nh = max(dot(N, H), .001); float t2 = (1.-nh*nh)/(nh*nh); float Dg = exp(-t2/(2.*a2))/(6.2832*a2*nh*nh*nh*nh); if (Dg > 1e-4) { vec4 wo = wolken(uSonne); c += uSonnenfarbe*min(Dg*.02/(4.*max(nv, .08)), 14.)*(1.-wo.a*.8); }
+  if (uWindst > .6) { float kr = smoothstep(.10, .34, wy)*smoothstep(.05, .3, length(s)); vec2 q1 = texture2D(uRausch, vX*.071-uT*.01).xy, q2 = texture2D(uRausch, vX.yx*.29+uT*.02).xy, q3 = texture2D(uRausch, vX*1.7).xy; float q = (q1.x-.5)*1.6+(q2.y-.5)*1.1+(q3.x-.5)*.8; sch = max(sch, kr*smoothstep(.12, .55, q)*(uWindst-.6)*1.9); } float ufer = smoothstep(.16, .0, th0*max(V.y, .1)*1.0)*smoothstep(400., 40., D)*.35*smoothstep(4., 6., length(bl.xz)); sch = max(sch, ufer*texture2D(uRausch, vX*.9+uT*.02).b); vec3 fs = (uSonnenfarbe*.27*pow(max(dot(normalize(N+vec3(0., .35, 0.)), uSonne), 0.), 1.4)+uHorizont*.30+uZenit*.15)*(.62+.38*sch); c = mix(c, fs, clamp(sch, 0., .93)); gl_FragColor = vec4(dunstR(c, vR), 1.); }
+"#
+
+/// Textur mit Rahmenpuffer
+@derive(Copy)
+pub struct Ziel { t: u32 = 0, f: u32 = 0 }
+pub fn ziel(n: u32, innen: u32, filter: u32, wrap: u32) -> Ziel needs { G } {
+    let t = G.tex(TEX2, wrap, filter, filter, 1)
+    G.tex_speicher(TEX2, t, 1, innen, n, n)
+    let f = G.fbo()
+    G.fbo_tex(f, FARBE0, TEX2, t, 0)
+    Ziel { t, f }
+}
+
+pub struct Fft { p4: u32 = 0, p2: u32 = 0, l4: [i32; 3] = [0; 3], l2: [i32; 3] = [0; 3] }
+fn Fft.lauf(f: Fft, n: u64, a: Ziel, b: Ziel) -> Ziel needs { G } {
+    let von = a
+    let nach = b
+    for hor in 0i32..2 {
+        let s: u64 = 1
+        while s < n {
+            let vier = n / s >= 4
+            let l = if vier { f.l4 } else { f.l2 }
+            G.nutze(if vier { f.p4 } else { f.p2 })
+            s *= if vier { 4 } else { 2 }
+            G.i1(l[0], n.to_i32())
+            G.i1(l[1], s.to_i32())
+            G.i1(l[2], 1 - hor)
+            G.fbo_an(nach.f)
+            G.tex_an(0, TEX2, von.t)
+            G.felder(DREI, 0, 3)
+            let t = von
+            von = nach
+            nach = t
+        }
+    }
+    von
+}
+
+pub struct Welle { n: u64 = 0, l: f64 = 0.0, z: [Ziel; 2] = [Ziel {}; 2], f: [Ziel; 2] = [Ziel {}; 2], aus: Ziel = Ziel {}, sch: [Ziel; 2] = [Ziel {}; 2], ox: f64 = 0.0, oy: f64 = 0.0, neu: bool = true,
+    p_schritt: u32 = 0, p_start: u32 = 0, p_raus: u32 = 0, p_schaum: u32 = 0, ls: [i32; 6] = [0; 6], lt: [i32; 3] = [0; 3], lf: [i32; 11] = [0; 11] }
+pub struct Kraeusel { n: u64 = 0, l: f64 = 0.0, z: u32 = 0, f: [Ziel; 2] = [Ziel {}; 2], aus: Ziel = Ziel {} }
+pub struct See { mobil: bool, fft: Fft = Fft {}, welle: Welle = Welle {}, kr: [Kraeusel; 2], p_kstart: u32 = 0, p_kraus: u32 = 0, lk: [i32; 3] = [0; 3], rausch: u32 = 0,
+    wk: [f64; 12] = [0.0; 12], wa: [f64; 12] = [0.0; 12], wp: [f64; 12] = [0.0; 12], ww: [f64; 12] = [0.0; 12], ws: [f64; 12] = [0.0; 12], wx: [f64; 12] = [0.0; 12], wz: [f64; 12] = [0.0; 12], wh: [f64; 12] = [0.0; 12],
+    wind: f64 = -1.0, ubo: u32 = 0, p: u32 = 0, l: [i32; 6] = [0; 6], vao: u32 = 0, nr: u64 = 0, na: u64 = 0 }
+
+/// kachelbare Kraeuselwellen: Neigungen in RG, Schaumnetz in B, Fleckenmuster in A
+fn rausch_textur() -> u32 needs { G } {
+    let n: u64 = 256
+    let r = zufall(7)
+    let a: Vec<f64> = Vec.filled(n * n, 0.0)
+    let b: Vec<f64> = Vec.filled(n * n, 0.0)
+    let tab: Vec<f64> = Vec.filled(n, 0.0)
+    for i in 0u64..70 {
+        let k = 3.0 + pow(r.neu(), 1.3) * 34.0
+        let w = r.neu() * 6.283
+        let kx = std.f64.round(k * cos(w))
+        let ky = std.f64.round(k * sin(w))
+        let p = r.neu() * 6.283
+        let l0 = hypot(kx, ky)
+        let l = if l0 == 0.0 { 1.0 } else { l0 }
+        let g = 1.0 / pow(l, 0.25)
+        for q in 0..n { tab[q] = cos(ZPI * q.to_f64() / 256.0 + p) * g }
+        let ix = rest(kx, 256.0).to_u64()
+        let iy = rest(ky, 256.0).to_u64()
+        let ax = kx / l
+        let ay = ky / l
+        for y in 0..n { let q = iy * y & 255
+            for x in 0..n { let c = tab[q]
+                a[y * n + x] += ax * c
+                b[y * n + x] += ay * c
+                q = (q + ix) & 255 } }
+    }
+    let px: Vec<f64> = []
+    for i in 0u64..180 { px.push(r.neu()) }
+    let d: Vec<u8> = Vec.zeroed_u8(n * n * 4)
+    for y in 0..n { for x in 0..n {
+        let d1: f64 = 81.0
+        let d2: f64 = 81.0
+        let u = x.to_f64() / 256.0
+        let v = y.to_f64() / 256.0
+        for i in 0u64..90 { let ex = abs(px[i * 2] - u)
+            let ey = abs(px[i * 2 + 1] - v)
+            ex = min(ex, 1.0 - ex)
+            ey = min(ey, 1.0 - ey)
+            let q = ex * ex + ey * ey
+            if q < d1 { d2 = d1
+                d1 = q } else if q < d2 { d2 = q } }
+        d1 = sqrt(d1)
+        d2 = sqrt(d2)
+        let i = (y * n + x) * 4
+        d[i] = klemm(127.5 + a[y * n + x] * 12.0, 0.0, 255.0).to_u8()
+        d[i + 1] = klemm(127.5 + b[y * n + x] * 12.0, 0.0, 255.0).to_u8()
+        d[i + 2] = (255.0 * max(0.0, 1.0 - (d2 - d1) * 26.0)).to_u8()
+        d[i + 3] = (255.0 * min(1.0, d1 * 14.0)).to_u8()
+    } }
+    let t = G.tex(TEX2, WDH, LINMIP, LIN, 8)
+    G.tex_daten(TEX2, t, RGBA8, 256, 256, 0, RGBA, U8, d)
+    G.tex_mips(TEX2, t)
+    t
+}
+/// Kurze Windwellen als Spektralfeld
+fn kraeusel(n: u64, l: f64, kmin: f64, kmax: f64, saat: u64) -> Kraeusel needs { G } {
+    let r = zufall(saat)
+    let H: Vec<f64> = Vec.filled(n * n * 2, 0.0)
+    let v: f64 = 0.0
+    let nf = n.to_f64()
+    for y in 0..n { for x in 0..n {
+        let a = if x < n / 2 { x.to_f64() } else { x.to_f64() - nf }
+        let b = if y < n / 2 { y.to_f64() } else { y.to_f64() - nf }
+        let kx = a * ZPI / l
+        let ky = b * ZPI / l
+        let k = hypot(kx, ky)
+        if k < kmin || k > kmax || k == 0.0 { continue }
+        let c = cos(atan2(ky, kx) - 1.9)
+        let ri = if c > 0.0 { 0.25 + 0.75 * c * c } else { 0.16 * (1.0 - 0.6 * c * c) }
+        let e = (k - kmin) / (kmin * 0.25 + 0.01)
+        let A = sqrt(ri / (k * k * k * k) * min(1.0, (kmax - k) / kmax * 4.0)) * (1.0 - exp(-(e * e) * 0.5))
+        let i = (y * n + x) * 2
+        for q in 0u64..2 { let g1 = sqrt(-2.0 * std.f64.ln(r.neu() + 1e-9))
+            H[i + q] = g1 * cos(6.2831853 * r.neu()) * A }
+        v += 2.0 * (H[i] * H[i] + H[i + 1] * H[i + 1]) * k * k
+    } }
+    let q = 64.0 / sqrt(v)
+    let D: Vec<f32> = Vec.filled(n * n * 4, 0.0f32)
+    for y in 0..n { for x in 0..n { let i = y * n + x
+        let j = (n - y) % n * n + (n - x) % n
+        D[i * 4] = (H[i * 2] * q).to_f32()
+        D[i * 4 + 1] = (H[i * 2 + 1] * q).to_f32()
+        D[i * 4 + 2] = (H[j * 2] * q).to_f32()
+        D[i * 4 + 3] = (-(H[j * 2 + 1] * q)).to_f32() } }
+    let z = G.tex(TEX2, RAND, NAH, NAH, 1)
+    let n32 = n.to_u32()
+    G.tex_daten_f(TEX2, z, RGBA32F, n32, n32, RGBA, D)
+    let t = G.tex(TEX2, WDH, LINMIP, LIN, 8)
+    let stufen: u32 = if n == 256 { 9 } else { 8 }
+    G.tex_speicher(TEX2, t, stufen, RGBA16F, n32, n32)
+    let f = G.fbo()
+    G.fbo_tex(f, FARBE0, TEX2, t, 0)
+    Kraeusel { n, l, z, f: [ziel(n32, RGBA32F, NAH, RAND), ziel(n32, RGBA32F, NAH, RAND)], aus: Ziel { t, f } }
+}
+pub fn see_neu(mobil: bool) -> See needs { G } {
+    let nk: u64 = if mobil { 128 } else { 256 }
+    let kg: f64 = if mobil { 20.0 } else { 34.0 }
+    let s = See { mobil, kr: [kraeusel(nk, 17.3, 2.1, kg, 77), kraeusel(nk, if mobil { 5.1 } else { 4.1 }, kg, 340.0, 1234)] }
+    s.rausch = rausch_textur()
+    let r = zufall(11)
+    for i in 0..NW {
+        let fi = i.to_f64()
+        let lam = 11.0 * pow(0.032, fi / 29.0) * (0.9 + 0.2 * r.neu())
+        let k = ZPI / lam
+        let a = (r.neu() - 0.5) * (1.0 + fi / 30.0 * 2.2)
+        let p = r.neu() * 6.283
+        if i < NV { s.wk[i] = k
+            s.wa[i] = a
+            s.wp[i] = p
+            s.ww[i] = sqrt(9.81 * k)
+            s.ws[i] = 0.021 * (if lam > 4.0 { 0.55 } else if lam > 1.6 { 0.9 } else { 1.15 }) }
+    }
+    s.ubo = G.puffer_leer(UBO, 400, LEB)
+    G.ubo(3, s.ubo)
+    // Bugwelle
+    let n: u32 = if mobil { 256 } else { 1024 }
+    let w = Welle { n: n.to_u64(), l: if mobil { 90.0 } else { 150.0 } }
+    w.z = [ziel(n, RGBA32F, NAH, RAND), ziel(n, RGBA32F, NAH, RAND)]
+    w.f = [ziel(n, RGBA32F, NAH, RAND), ziel(n, RGBA32F, NAH, RAND)]
+    w.aus = ziel(n, RGBA16F, LIN, RAND)
+    w.sch = [ziel(n, RGBA16F, LIN, RAND), ziel(n, RGBA16F, LIN, RAND)]
+    w.p_schritt = shader("", [G_VOLL], [FFT_KOPF, SCHRITT_FS])
+    w.p_start = shader("", [G_VOLL], [FFT_KOPF, START_FS])
+    w.p_raus = shader("", [G_VOLL], [RAUS_FS])
+    w.p_schaum = shader("", [G_VOLL], [SCHAUM_FS])
+    s.welle = move w
+    s.fft.p4 = shader("", [G_VOLL], [FFT4_FS])
+    s.fft.p2 = shader("", [G_VOLL], [FFT2_FS])
+    s.p_kstart = shader("", [G_VOLL], [FFT_KOPF, KSTART_FS])
+    s.p_kraus = shader("", [G_VOLL], [RAUS2_FS])
+    s.p = shader(if mobil { "#define STUFEN 3\n#define SCHRITT (float(k)-.8)\n" } else { "#define STUFEN 6\n#define SCHRITT ((float(k)-1.5)*.5)\n" }, [G_WELLEN, SEE_VS], [G_HIMMEL, G_DUNST, G_WELLEN, SEE_FS])
+    // Netz: Kreise um die Kamera, nach Winkel geordnet, damit nur der sichtbare Faecher gezeichnet wird
+    s.nr = if mobil { 190 } else { 420 }
+    s.na = if mobil { 200 } else { 512 }
+    let V: Vec<f32> = []
+    for i in 0..s.nr { let q = 0.35 * pow(60000.0, i.to_f64() / (s.nr - 1).to_f64())
+        for j in 0..s.na { let a = j.to_f64() / s.na.to_f64() * ZPI
+            V.push((cos(a) * q).to_f32())
+            V.push(q.to_f32())
+            V.push((sin(a) * q).to_f32()) } }
+    for i in 0u64..3 { V.push(0.0) }
+    let I: Vec<u32> = []
+    for j in 0..s.na { let j2 = (j + 1) % s.na
+        for q in [s.nr * s.na, j2, j] { I.push(q.to_u32()) }
+        for i in 0..s.nr - 1 { let a = i * s.na + j
+            let b = i * s.na + j2
+            for q in [a, b, a + s.na, b, b + s.na, a + s.na] { I.push(q.to_u32()) } } }
+    let vb = G.puffer_f(PUF, V, FEST)
+    let ib = G.puffer_u(IDX, I, FEST)
+    s.vao = G.vao()
+    G.attr(0, vb, 3, F32, 0, 0, 12, 0, 0)
+    G.index(ib)
+    G.vao_an(0)
+    s
+}
+pub fn See.verdrahte(mut s: See) needs { G } {
+    for p in [s.welle.p_schritt, s.welle.p_start, s.welle.p_raus, s.welle.p_schaum, s.fft.p4, s.fft.p2, s.p_kstart, s.p_kraus, s.p] { verdrahte(p) }
+    let a = s.welle.p_schritt
+    s.welle.ls = [G.ort(a, "N"), G.ort(a, "L"), G.ort(a, "dO"), G.ort(a, "dt"), G.ort(a, "mu"), G.ort(a, "q")]
+    let b = s.welle.p_start
+    s.welle.lt = [G.ort(b, "N"), G.ort(b, "L"), G.ort(b, "q")]
+    let c = s.welle.p_schaum
+    s.welle.lf = [G.ort(c, "dO"), G.ort(c, "bug"), G.ort(c, "heck"), G.ort(c, "vor"), G.ort(c, "L"), G.ort(c, "N"), G.ort(c, "dt"), G.ort(c, "prop"), G.ort(c, "gischt"), G.ort(c, "tempo"), 0]
+    s.fft.l4 = [G.ort(s.fft.p4, "n"), G.ort(s.fft.p4, "sub"), G.ort(s.fft.p4, "hor")]
+    s.fft.l2 = [G.ort(s.fft.p2, "n"), G.ort(s.fft.p2, "sub"), G.ort(s.fft.p2, "hor")]
+    s.lk = [G.ort(s.p_kstart, "N"), G.ort(s.p_kstart, "L"), G.ort(s.p_kstart, "t")]
+    s.l = [G.ort(s.p, "uKL"), G.ort(s.p, "uGroesse"), G.ort(s.p, "uInvS"), G.ort(s.p, "uVPs"), G.ort(s.p, "uInvVP"), G.ort(s.p, "uBootI")]
+    for z in [s.welle.z[0], s.welle.z[1], s.welle.sch[0], s.welle.sch[1]] { G.fbo_an(z.f)
+        G.farbe(0.0, 0.0, 0.0, 0.0)
+        G.leere(B_FARBE) }
+}
+pub fn See.setze_wind(mut s: See, w: f64) {
+    if abs(w - s.wind) < 0.002 { return }
+    s.wind = w
+    let f = 0.12 + w * 1.05
+    for i in 0..NV {
+        let k = s.wk[i]
+        let lang = if ZPI / k > 2.2 { 0.10 + w * w * 1.2 + w * w * w * w * 2.0 } else { 1.0 }
+        let th = 1.9 + s.wa[i]
+        s.wx[i] = cos(th) * k
+        s.wz[i] = sin(th) * k
+        s.wh[i] = s.ws[i] * f * lang / k
+    }
+}
+pub fn See.hoehe(s: See, x: f64, z: f64, t: f64) -> f64 {
+    let h: f64 = 0.0
+    for i in 0..NV { h += s.wh[i] * sin(s.wx[i] * x + s.wz[i] * z - s.ww[i] * t + s.wp[i]) }
+    h
+}
+pub fn See.kraeusel(s: See, t: f64) needs { G } {
+    for k in s.kr {
+        G.sicht(0, 0, k.n.to_u32(), k.n.to_u32())
+        G.nutze(s.p_kstart)
+        G.f1(s.lk[0], k.n.to_f64())
+        G.f1(s.lk[1], k.l)
+        G.f1(s.lk[2], t)
+        G.fbo_an(k.f[0].f)
+        G.tex_an(0, TEX2, k.z)
+        G.felder(DREI, 0, 3)
+        let e = s.fft.lauf(k.n, k.f[0], k.f[1])
+        G.nutze(s.p_kraus)
+        G.fbo_an(k.aus.f)
+        G.tex_an(0, TEX2, e.t)
+        G.felder(DREI, 0, 3)
+        G.tex_mips(TEX2, k.aus.t)
+    }
+}
+const DRUCK: [[f64; 3]; 7] = [[-2.35, 0.125, 0.52], [-1.4, 0.15, 0.56], [-0.4, 0.16, 0.56], [0.6, 0.15, 0.52], [1.5, 0.115, 0.44], [2.25, 0.075, 0.33], [2.75, 0.035, 0.24]]
+/// Fensterkoordinaten (x, -z): v = Norden, damit das Bild rechtshaendig bleibt
+pub fn See.bugwelle(mut s: See, dt: f64, x: f64, z: f64, vx: f64, vz: f64, U: f64, prop: f64, masse: f64) needs { G } {
+    let L = s.welle.l
+    let Y = -z
+    let ox = x - L / 2.0 - vx * L * 0.13
+    let oy = Y - L / 2.0 + vz * L * 0.13
+    let dx = if s.welle.neu { 0.0 } else { ox - s.welle.ox }
+    let dy = if s.welle.neu { 0.0 } else { oy - s.welle.oy }
+    if s.welle.neu || hypot(dx, dy) > L * 0.5 { dx = 0.0
+        dy = 0.0
+        for q in [s.welle.z[0], s.welle.sch[0]] { G.fbo_an(q.f)
+            G.farbe(0.0, 0.0, 0.0, 0.0)
+            G.leere(B_FARBE) } }
+    s.welle.neu = false
+    s.welle.ox = ox
+    s.welle.oy = oy
+    let bx = x - ox
+    let by = Y - oy
+    let hub = 1.0 / (1.0 + pow(max(abs(U) - 6.0, 0.0) / 9.0, 2.0))
+    let q: [f32; 28] = [0.0; 28]
+    for i in 0u64..7 { let p = DRUCK[i]
+        q[i * 4] = (bx + vx * p[0]).to_f32()
+        q[i * 4 + 1] = (by - vz * p[0]).to_f32()
+        q[i * 4 + 2] = (p[1] * masse * hub).to_f32()
+        q[i * 4 + 3] = p[2].to_f32() }
+    let n = s.welle.n.to_u32()
+    G.sicht(0, 0, n, n)
+    let nf = n.to_f64()
+    G.nutze(s.welle.p_schritt)
+    let a = s.welle.ls
+    G.f1(a[0], nf)
+    G.f1(a[1], L)
+    G.f2(a[2], dx, dy)
+    G.f1(a[3], dt)
+    G.f1(a[4], 0.07 + 0.020 * abs(U))
+    G.fv(a[5], 4, q)
+    G.fbo_an(s.welle.z[1].f)
+    G.tex_an(0, TEX2, s.welle.z[0].t)
+    G.felder(DREI, 0, 3)
+    let t = s.welle.z[0]
+    s.welle.z[0] = s.welle.z[1]
+    s.welle.z[1] = t
+    G.nutze(s.welle.p_start)
+    G.f1(s.welle.lt[0], nf)
+    G.f1(s.welle.lt[1], L)
+    G.fv(s.welle.lt[2], 4, q)
+    G.fbo_an(s.welle.f[0].f)
+    G.tex_an(0, TEX2, s.welle.z[0].t)
+    G.felder(DREI, 0, 3)
+    let e = s.fft.lauf(s.welle.n, s.welle.f[0], s.welle.f[1])
+    G.nutze(s.welle.p_raus)
+    G.fbo_an(s.welle.aus.f)
+    G.tex_an(0, TEX2, e.t)
+    G.felder(DREI, 0, 3)
+    G.nutze(s.welle.p_schaum)
+    let c = s.welle.lf
+    G.f2(c[0], dx, dy)
+    G.f2(c[1], bx + vx * 3.0, by - vz * 3.0)
+    G.f2(c[2], bx - vx * 3.0, by + vz * 3.0)
+    G.f2(c[3], vx, -vz)
+    G.f1(c[4], L)
+    G.f1(c[5], nf)
+    G.f1(c[6], dt)
+    G.f1(c[7], prop)
+    G.f1(c[8], min(1.2, max(0.0, (abs(U) - 2.2) / 4.5)))
+    G.f1(c[9], abs(U))
+    G.fbo_an(s.welle.sch[1].f)
+    G.tex_an(0, TEX2, s.welle.sch[0].t)
+    G.felder(DREI, 0, 3)
+    let w = s.welle.sch[0]
+    s.welle.sch[0] = s.welle.sch[1]
+    s.welle.sch[1] = w
+}
+/// Wellen fuer die Grafikkarte
+pub fn See.block(s: See) needs { G } {
+    let d: [f32; 100] = [0.0; 100]
+    for i in 0..NV { d[i * 4] = s.wx[i].to_f32()
+        d[i * 4 + 1] = s.wz[i].to_f32()
+        d[i * 4 + 2] = s.ww[i].to_f32()
+        d[i * 4 + 3] = s.wh[i].to_f32()
+        d[48 + i * 4] = s.wp[i].to_f32() }
+    d[96] = s.welle.ox.to_f32()
+    d[97] = s.welle.oy.to_f32()
+    d[98] = s.welle.l.to_f32()
+    G.puffer_teil_f(UBO, s.ubo, 0, d)
+}
+/// gier: Blickrichtung als Winkel atan2(z, x), halb: halber Oeffnungswinkel (>= PI: alles)
+pub fn See.zeichne(s: See, gier: f64, halb: f64, gw: f64, gh: f64, inv_s: M4, vps: M4, inv_vp: M4, boot_i: M4, schaum: u32) needs { G } {
+    G.nutze(s.p)
+    G.f2(s.l[0], 1.0 / s.kr[0].l, 1.0 / s.kr[1].l)
+    G.f2(s.l[1], gw, gh)
+    G.m4(s.l[2], inv_s.f32())
+    G.m4(s.l[3], vps.f32())
+    G.m4(s.l[4], inv_vp.f32())
+    G.m4(s.l[5], boot_i.f32())
+    G.tex_an(6, TEX2, s.welle.aus.t)
+    G.tex_an(7, TEX2, s.welle.sch[0].t)
+    G.tex_an(8, TEX2, s.kr[0].aus.t)
+    G.tex_an(9, TEX2, s.kr[1].aus.t)
+    G.tex_an(10, TEX2, schaum)
+    G.vao_an(s.vao)
+    let je = (s.nr - 1) * 6 + 3
+    if halb >= PI { G.elemente(DREI, (s.na * je).to_u32(), U32, 0)
+        return }
+    let na = s.na.to_f64()
+    let j0 = floor(rest(gier - halb, ZPI) / ZPI * na).to_u64()
+    let k = (halb * 2.0 / ZPI * na).to_u64() + 2
+    if k >= s.na { G.elemente(DREI, (s.na * je).to_u32(), U32, 0)
+        return }
+    let k1 = if j0 + k > s.na { s.na - j0 } else { k }
+    G.elemente(DREI, (k1 * je).to_u32(), U32, (j0 * je * 4).to_u32())
+    if k > k1 { G.elemente(DREI, ((k - k1) * je).to_u32(), U32, 0) }
+}

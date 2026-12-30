@@ -1,0 +1,208 @@
+// Landschaft zeichnen und nachladen
+namespace cruiser
+
+/// Luftbildkacheln rund um die Kamera in eine umlaufende Textur laden
+fn Welt.bild_update(mut w: Welt, C: V3) needs { W } {
+    let n = w.un.to_f64()
+    let x = (C.x + 13000.0) / 256.0
+    let y = (C.z + 14000.0) / 256.0
+    let x0 = std.f64.round(x) - n / 2.0
+    let y0 = std.f64.round(y) - n / 2.0
+    while w.laedt < 3 {
+        let best: f64 = 1e9
+        let bk: u64 = 0
+        let bs: u64 = 0
+        for jj in 0..w.un { for ii in 0..w.un {
+            let i = x0 + ii.to_f64()
+            let j = y0 + jj.to_f64()
+            if i < 0.0 || j < 0.0 || i > 127.0 || j > 127.0 { continue }
+            let k = j.to_u64() * 128 + i.to_u64()
+            let s = j.to_u64() % w.un * w.un + i.to_u64() % w.un
+            if !w.da[k] || w.soll[s] == (k + 1).to_u32() { continue }
+            let d = hypot(i + 0.5 - x, j + 0.5 - y)
+            if d < best { best = d
+                bk = k
+                bs = s }
+        } }
+        if best > 1e8 { return }
+        w.laedt += 1
+        w.soll[bs] = (bk + 1).to_u32()
+        W.lade_bild("data/ufer/${bk % 128}_${bk / 128}.webp", (10000 + bk).to_u32(), 0, if w.mobil { 256 } else { 0 })
+    }
+}
+fn Welt.fach(w: Welt, k: u64) -> u64 { k / 128 % w.un * w.un + k % 128 % w.un }
+/// geladene Kachel einsetzen (bild = 0: Laden fehlgeschlagen)
+pub fn Welt.bild_da(mut w: Welt, k: u64, bild: u32) needs { G, W } {
+    if w.laedt > 0 { w.laedt -= 1 }
+    let s = w.fach(k)
+    if bild == 0 { if w.soll[s] == (k + 1).to_u32() { w.soll[s] = 0
+            w.da[k] = false }
+        return }
+    if w.soll[s] == (k + 1).to_u32() {
+        G.tex_bild_teil(TEX2, w.ufert, bild, (s % w.un * w.up).to_u32(), (s / w.un * w.up).to_u32())
+        G.tex_mips(TEX2, w.ufert)
+        w.uid[s * 4] = (k % 128).to_f32()
+        w.uid[s * 4 + 1] = (k / 128).to_f32()
+        w.uid[s * 4 + 2] = 0.0
+        w.uid[s * 4 + 3] = 1.0
+        G.tex_teil_f(TEX2, w.uferid, 0, 0, w.un.to_u32(), w.un.to_u32(), RGBA, w.uid)
+    }
+    W.bild_weg(bild)
+}
+pub fn Welt.lies_liste(mut w: Welt, d: [u8]) { if (try std.json.Value.parse_bytes(d)).ok() is .Some(j) { for i in 0..j.len() { if j.at_view(i) is .Some(e) { let (a, b) = paar(e.as_str() ?? "0_0")
+    w.da[b * 128 + a] = true } } } }
+pub fn Welt.update(mut w: Welt, C: V3, max_: u64) -> bool needs { G, W } { w.bild_update(C)
+    w.gelaende(C, max_) }
+/// Gras rund um den Betrachter; nur neu hinzugekommene Halme werden gesetzt
+pub fn Welt.gras_update(mut w: Welt, C: V3) needs { G } {
+    let ho = w.hoehe(C.x, C.z)
+    for a in 0u64..6 { let q = a.to_f64() * 1.047
+        ho = max(ho, w.hoehe(C.x + cos(q) * w.gR * 0.7, C.z + sin(q) * w.gR * 0.7)) }
+    w.gan = ho > 0.4 && C.y - ho < 14.0 && w.gv != 0
+    if !w.gan || hypot(C.x - w.gx, C.z - w.gz) < 0.8 { return }
+    w.gx = C.x
+    w.gz = C.z
+    let R = w.gR
+    let b = 2.0 * R
+    for i in 0..w.gn {
+        let x = C.x - R + rest(w.gr[i * 2] - C.x + R, b)
+        let z = C.z - R + rest(w.gr[i * 2 + 1] - C.z + R, b)
+        if abs(w.gras[i * 4].to_f64() - x) < 0.01 && abs(w.gras[i * 4 + 2].to_f64() - z) < 0.01 { continue }
+        let h = w.boden(x, z)
+        w.gras[i * 4] = x.to_f32()
+        w.gras[i * 4 + 1] = (h - 0.01).to_f32()
+        w.gras[i * 4 + 2] = z.to_f32()
+        w.gras[i * 4 + 3] = if h > 0.75 && !w.im_haus(x, z, 0.0) { min(1.0, (h - 0.75) * 2.0).to_f32() } else { 0.0 }
+    }
+    G.puffer_teil_f(PUF, w.gb, 0, w.gras)
+}
+/// Schattenkarte fuer Baeume und Haeuser: nur neu, wenn sich Ort oder Sonne merklich aendern
+pub fn Welt.schatten_update(mut w: Welt, C: V3, vor: V3, h: Himmel, mut sz: Szene, fl: Flotte) needs { G } {
+    let S = h.sonne
+    if S.y < 0.04 || w.wald.len() == 0 { w.s_an = false
+        w.s_alt.x = 1e9
+        return }
+    let R = w.s_r
+    let x = C.x + vor.x * R * 0.55
+    let z = C.z + vor.z * R * 0.55
+    if hypot(x - w.s_alt.x, z - w.s_alt.z) < R * 0.16 && w.s_so.dot(S) > 0.99998 { return }
+    w.s_alt = v3(x, 0.0, z)
+    w.s_so = S
+    w.s_c = v3(x, max(0.0, w.hoehe(x, z)), z)
+    let v = m4tq(S.mal(350.0), qblick(S.mal(350.0), V3 {}, v3(0.0, 1.0, 0.0))).umkehr()
+    let p = m4ortho(-R, R, -R, R, 1.0, 700.0)
+    let vp = p.mal(v)
+    w.s_m = halbiere(vp)
+    w.s_an = true
+    sz.himmel(h)
+    sz.zeit(0.0, 0.0, 0.0, 0.0)
+    sz.kamera(vp, v, w.s_c, 0.0)
+    sz.versatz(fl.R.minus(w.s_c))
+    sz.lade(4)
+    let k = kegel(vp)
+    G.fbo_an(w.s_fbo)
+    G.sicht(0, 0, w.s_n, w.s_n)
+    G.tiefe(1)
+    G.leere(B_TIEFE)
+    G.aus(SEITE)
+    G.nutze(w.p.s_haus)
+    for g in w.gruppen { let o = v3(g.x - w.s_c.x, 0.0, g.z - w.s_c.z)
+        if !k.sieht(o.x, g.y - w.s_c.y, o.z, g.r) { continue }
+        G.f3(w.p.l_shaus, o.x, -w.s_c.y, o.z)
+        G.vao_an(g.vs)
+        G.felder(DREI, 0, g.n) }
+    G.nutze(w.p.s_baum)
+    G.tex_an(10, TEX2, w.baum)
+    for q in w.wald { let o = v3(q.x - w.s_c.x, q.y - w.s_c.y, q.z - w.s_c.z)
+        if !k.sieht(o.x, o.y, o.z, q.r) { continue }
+        G.f3(w.p.l_sbaum[0], o.x, o.y, o.z)
+        G.f2(w.p.l_sbaum[1], q.x, q.z)
+        G.vao_an(q.vao)
+        G.elemente_n(DREI, 6, U32, 0, q.n) }
+    fl.zeichne(true)
+}
+/// NDC -1..1 -> 0..1
+pub fn halbiere(vp: M4) -> M4 { let b = m4id()
+    b.m[0] = 0.5
+    b.m[5] = 0.5
+    b.m[10] = 0.5
+    b.m[12] = 0.5
+    b.m[13] = 0.5
+    b.m[14] = 0.5
+    b.mal(vp) }
+pub fn Welt.schatten_m(w: Welt, C: V3) -> M4 { w.s_m.mal(m4ort(C.x - w.s_c.x, C.y - w.s_c.y, C.z - w.s_c.z)) }
+
+pub fn Welt.ordne(mut w: Welt, C: V3) { for i in 0..w.wald.len() { w.wald[i].d = hypot(w.wald[i].x - C.x, w.wald[i].z - C.z) }
+    w.wald.sort_by_key { q => (q.d * 16.0).to_u64() } }
+pub fn Welt.zeichne(w: Welt, b: Blick, a2c: bool) needs { G } {
+    let C = b.c
+    // Haeuser zuerst: sie verdecken viel
+    G.aus(SEITE)
+    G.nutze(w.p.haus)
+    for g in w.gruppen {
+        let o = v3(g.x - C.x, 0.0, g.z - C.z)
+        let d = hypot(o.x, o.z) - g.r
+        if d > (if w.mobil { 7000.0 } else { 14000.0 }) || (b.spiegel && d > (if w.mobil { -300.0 } else { 1500.0 })) { continue }
+        if !b.k.sieht(o.x, g.y - C.y, o.z, g.r) { continue }
+        G.f3(w.p.l_haus, o.x, -C.y, o.z)
+        G.vao_an(g.vao)
+        G.felder(DREI, 0, g.n)
+    }
+    // Uferbewuchs und Steine
+    for was in 1u32..3 {
+        let l = if was == 1 { w.p.l_stein } else { w.p.l_schilf }
+        G.nutze(if was == 1 { w.p.stein } else { w.p.schilf })
+        for q in w.ufer { if q.was != was { continue }
+            let o = v3(q.x - C.x, q.y - C.y, q.z - C.z)
+            if hypot(o.x, o.z) > q.weit + 250.0 || !b.k.sieht(o.x, o.y, o.z, q.r) { continue }
+            G.f3(l[0], o.x, o.y, o.z)
+            G.f2(l[1], q.x, q.z)
+            G.vao_an(q.vao)
+            G.elemente_n(DREI, q.idx, U32, 0, q.n) }
+    }
+    if w.gan && !b.spiegel { G.nutze(w.p.gras)
+        G.f1(w.p.l_gras, w.gR)
+        G.vao_an(w.gv)
+        G.elemente_n(DREI, 72, U32, 0, w.gn.to_u32()) }
+    // Gelaende
+    G.an(SEITE)
+    G.tex_an(10, TEX2, w.ortho)
+    G.nutze(w.p.fein)
+    for f in w.f_da {
+        let o = v3(w.fein[f].ix.to_f64() * 256.0 - 13000.0 - C.x, -C.y, w.fein[f].iy.to_f64() * 256.0 - 14000.0 - C.z)
+        if !b.k.sieht(o.x + 128.0, w.fein[f].y - C.y, o.z + 128.0, w.fein[f].r) { continue }
+        G.f3(w.p.l_fein, o.x, o.y, o.z)
+        G.vao_an(w.fein[f].vao)
+        G.elemente(DREI, w.fein[f].n, U32, 0)
+    }
+    G.nutze(w.p.grob)
+    for ring in 0u64..4 { for k in 0u64..728 {
+        let q = w.kacheln[k]
+        let rg: u64 = if q.st == 1 { 0 } else if q.st == 2 { 1 } else if q.st == 5 { 2 } else { 3 }
+        if q.vao == 0 || rg != ring { continue }
+        let o = v3((k % 26).to_f64() * 1000.0 - 13000.0 - C.x, -C.y, (k / 26).to_f64() * 1000.0 - 14000.0 - C.z)
+        if (b.spiegel && q.hoch < -0.1) || !b.k.sieht(o.x + 500.0, (q.tief + q.hoch) / 2.0 - C.y, o.z + 500.0, hypot(708.0, (q.hoch - q.tief) / 2.0)) { continue }
+        G.f3(w.p.l_grob, o.x, o.y, o.z)
+        G.vao_an(q.vao)
+        G.elemente(DREI, q.n, U32, 0)
+    } }
+    G.aus(SEITE)
+    // Baeume von vorne nach hinten: verdeckte Blaetter kosten dann fast nichts
+    if w.wald.len() == 0 { return }
+    G.nutze(w.p.baum)
+    G.tex_an(10, TEX2, w.baum)
+    G.tex_an(11, TEX2, w.baumn)
+    if a2c { G.an(ALPHAAB) }
+    for q in w.wald {
+        let o = v3(q.x - C.x, q.y - C.y, q.z - C.z)
+        if (w.mobil && b.spiegel && q.d > 2600.0) || !b.k.sieht(o.x, o.y, o.z, q.r) { continue }
+        let n = if w.mobil { (q.n.to_f64() * (if q.d > 6500.0 { 0.36 } else if q.d > 3400.0 { 0.5 } else { 1.0 }) + 0.99).to_u32() } else { q.n }
+        G.f3(w.p.l_baum[0], o.x, o.y, o.z)
+        G.f2(w.p.l_baum[1], q.x, q.z)
+        G.vao_an(q.vao)
+        G.elemente_n(DREI, 6, U32, 0, n)
+    }
+    if a2c { G.aus(ALPHAAB) }
+    G.tex_an(10, TEX2, w.ortho)
+    G.tex_an(11, TEX2, w.ufert)
+}

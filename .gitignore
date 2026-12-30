@@ -2,3 +2,5 @@ dist/
 .claude/
 __pycache__/
 *.log
+pc/bin/
+pc/obj/

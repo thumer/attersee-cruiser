@@ -1,0 +1,534 @@
+// Radiowerk: rechnet mit 32 kHz wie das Original (OfflineAudioContext) und gleicht erst am Ende an die Ausgaberate an.
+// Ein Block sind 32 Werte (2 Takte). Noten kommen Schritt fuer Schritt aus noten.blood, nichts wird vorab gerechnet.
+namespace klang
+
+const RR: f32 = 32000.0
+const RB: u64 = 32
+const WEGE: u64 = 8
+const NOTEN: u64 = 160
+const RING: u64 = 1024
+/// Rauschen beim Senderwechsel in Sekunden (das Original rauscht, solange es den Sender vorrechnet)
+const SUCHE: f32 = 0.45
+
+/// Effektivwert-Ausgleich je Sender: .17 durch den Effektivwert der unbearbeiteten Schleife, gemessen mit klang/test.html
+const R_NORM: [f32; 6] = [1.0, 0.5177, 0.85412, 0.40684, 0.48914, 0.47194]
+/// Hallanteil: ergibt dieselbe Energie wie der Faltungshall (Rauschen * exp(-4.2 t), .22) des Originals
+const HALL: f32 = 0.0133
+/// Anteil der ersten 50 ms, bevor die Verzoegerungen einsetzen
+const HALL_FRUEH: f32 = 0.044
+
+const W_SAEGE: u32 = 1
+const W_RECHT: u32 = 2
+const W_DREI: u32 = 3
+const W_SIN: u32 = 0
+
+/// Angaben zu einer Note, Vorgaben wie `note()` in klang.js. von: Startton zum Hinziehen in gl Sekunden, v: Verstimmung in Cent
+@derive(Copy)
+pub struct Wie { a: f32 = 0.006, s: f32 = 0.5, d: f32 = 0.12, r: f32 = 0.04, f: f32 = 0.0, f2: f32 = 0.0, ft: f32 = 0.2, von: f32 = 0.0, gl: f32 = 0.06, vib: f32 = 0.0, n: u64 = 1, v: [f32; 3] = [0.0, 0.0, 0.0] }
+
+const N_LEER: u32 = 0
+const N_TON: u32 = 1
+const N_RAUSCH: u32 = 2
+const N_KICK: u32 = 3
+
+@derive(Copy)
+pub struct Note {
+    was: u32 = 0
+    weg: u64 = 0
+    form: u32 = 0
+    warte: u32 = 0
+    /// vergangene Takte, Ende des Anstiegs, Ende des Haltens, Ende
+    i: u32 = 0
+    ta: u32 = 0
+    tl: u32 = 0
+    te: u32 = 0
+    n: u64 = 0
+    ph: [u32; 3] = [0, 0, 0]
+    v: [f32; 3] = [0.0, 0.0, 0.0]
+    g: f32 = 0.0
+    /// Huellkurve am Taktanfang, Schritt im Anstieg, Ziel, Faktoren je Takt
+    h: f32 = 0.0
+    da: f32 = 0.0
+    ziel: f32 = 0.0
+    kd: f32 = 0.0
+    kr: f32 = 0.0
+    /// Grundfrequenz in Schwingungen je Abtastwert, Faktor je Takt, Takte bis zum Ziel
+    f: f32 = 0.0
+    kf: f32 = 1.0
+    tf: u32 = 0
+    fz: f32 = 0.0
+    vib: f32 = 0.0
+    vph: f32 = 0.0
+    /// Filterfrequenz
+    ff: f32 = 0.0
+    kff: f32 = 1.0
+    tff: u32 = 0
+    filter: Biquad = Biquad {}
+}
+
+/// Ein Mischweg: Verzerrer, Tiefpass, Hochpass, Pegel, Seite, Hall, Echo
+@derive(Copy)
+pub struct Weg { g: f32 = 0.0, zerr: bool = false, tp: bool = false, hp: bool = false, ftp: Biquad = Biquad {}, fhp: Biquad = Biquad {}, l: f32 = 1.0, r: f32 = 1.0, hall: f32 = 0.0, echo: u32 = 0 }
+
+pub struct Echo { d: Vec<f32>, pos: u64, lang: u64, teil: f32 }
+
+const HL: [u64; 16] = [601, 743, 887, 1031, 1171, 1327, 1481, 1613, 641, 773, 911, 1063, 1201, 1361, 1511, 1657]
+const AL: [u64; 6] = [113, 211, 337, 127, 197, 353]
+
+pub struct Hall { d: Vec<f32>, pos: [u64; 16], k: [f32; 16], a: Vec<f32>, apos: [u64; 6], start: [u64; 16], astart: [u64; 6] }
+
+pub struct Radio {
+    sender: u32
+    neu: u32
+    z: u32
+    /// Regler this.g
+    g: f32
+    // Senderrauschen
+    suche: f32
+    st: f32
+    fs: Biquad
+    // Uhr
+    takt: u64
+    schritt: u64
+    anfang: f64
+    noten: Vec<Note>
+    wege: Vec<Weg>
+    kurve: Vec<f32>
+    bus: Vec<f32>
+    echo: [Echo; 2]
+    hall: Hall
+    aus: Kompressor
+    bl: Vec<f32>
+    br: Vec<f32>
+    hl: Vec<f32>
+    hr: Vec<f32>
+    rl: Vec<f32>
+    rr: Vec<f32>
+    schreib: u64
+    lese: f64
+    je: f64
+}
+
+fn echo_neu() -> Echo { Echo { d: Vec.filled(81920, 0.0), pos: 0, lang: 1, teil: 0.0 } }
+
+fn hall_neu() -> Hall {
+    let h = Hall { d: Vec.filled(20000, 0.0), pos: [0; 16], k: [0.0; 16], a: Vec.filled(1400, 0.0), apos: [0; 6], start: [0; 16], astart: [0; 6] }
+    let o: u64 = 0
+    for i in 0u64..16 {
+        h.start[i] = o
+        o += HL[i]
+        h.k[i] = std.f32.exp(-4.2 * HL[i].to_f32() / RR) * 0.353_553_4
+    }
+    o = 0
+    for i in 0u64..6 {
+        h.astart[i] = o
+        o += AL[i]
+    }
+    h
+}
+
+fn radio_neu(rate: f32) -> Radio {
+    Radio {
+        sender: 0, neu: 0, z: 77, g: 0.0, suche: 0.0, st: 0.0, fs: Biquad {}, takt: 0, schritt: 0, anfang: 0.0
+        noten: Vec.filled(NOTEN, Note {}), wege: Vec.filled(WEGE, Weg {}), kurve: Vec.filled(WEGE * 1024, 0.0), bus: Vec.filled(WEGE * RB, 0.0)
+        echo: [echo_neu(), echo_neu()], hall: hall_neu(), aus: kompressor_neu(RR, -14.0, 5.0)
+        bl: Vec.filled(RB, 0.0), br: Vec.filled(RB, 0.0), hl: Vec.filled(RB, 0.0), hr: Vec.filled(RB, 0.0)
+        rl: Vec.filled(RING, 0.0), rr: Vec.filled(RING, 0.0), schreib: 0, lese: 0.0, je: 32000.0 / rate.to_f64()
+    }
+}
+
+fn radio_waehle(mut r: Radio, sender: u32) { r.neu = sender }
+
+/// Zehntelsekunden je Sechzehntel braucht es nicht: s16 = 60/bpm/4
+fn sechzehntel(sender: u32) -> f64 { 15.0 / [104.0f64, 104.0f64, 138.0f64, 82.0f64, 74.0f64, 156.0f64][sender.to_u64()] }
+
+fn radio_start(mut r: Radio, sender: u32) {
+    r.sender = sender
+    r.takt = 0
+    r.schritt = 0
+    r.anfang = 0.0
+    r.schreib = 0
+    r.lese = 0.0
+    r.suche = 0.0
+    if sender == 0 { return }
+    r.suche = SUCHE
+    r.st = 0.0
+    r.fs = Biquad {}
+    for x in mut r.noten { x.was = N_LEER }
+    for x in mut r.rl { x = 0.0 }
+    for x in mut r.rr { x = 0.0 }
+    for i in 0u64..2 {
+        for x in mut r.echo[i].d { x = 0.0 }
+        r.echo[i].pos = 0
+    }
+    for x in mut r.hall.d { x = 0.0 }
+    for x in mut r.hall.a { x = 0.0 }
+    kompressor_leer(mut r.aus)
+    wege_setzen(mut r, sender)
+}
+
+/// `weg()` aus klang.js; zerr, tp, hp, pan, hall = 0 heisst: nicht vorhanden. echo: Laenge in Sechzehnteln
+fn weg(mut r: Radio, i: u64, g: f32, zerr: f32, tp: f32, hp: f32, pan: f32, hall: f32, echo: f32, en: u32) {
+    let w = Weg { g, zerr: zerr > 0.0, tp: tp > 0.0, hp: hp > 0.0, hall, echo: en }
+    if zerr > 0.0 { for k in 0u64..1024 { r.kurve[i * 1024 + k] = std.f32.tanh((k.to_f32() / 512.0 - 1.0) * zerr) } }
+    if tp > 0.0 { tief(mut w.ftp, TAU * tp / RR, dbq(0.7)) }
+    if hp > 0.0 { hoch(mut w.fhp, TAU * hp / RR, dbq(1.0)) }
+    if pan != 0.0 {
+        let a = (pan + 1.0) * 0.785_398_2
+        w.l = std.f32.cos(a)
+        w.r = std.f32.sin(a)
+    }
+    if en > 0 {
+        let e = (en - 1).to_u64()
+        let d = echo * sechzehntel(r.sender).to_f32() * RR
+        r.echo[e].lang = d.to_u64()
+        r.echo[e].teil = std.f32.fract(d)
+    }
+    r.wege[i] = w
+}
+
+// ---------- Noten ausloesen; ab: Versatz in Sechzehnteln gegen den laufenden Schritt
+fn rt(t: f32) -> u32 { std.f32.round(t * 2000.0).to_u32() }
+
+fn frei(r: Radio) -> u64 {
+    let k: u64 = 0
+    let alt: u32 = 0
+    for i in 0..NOTEN {
+        if r.noten[i].was == N_LEER { return i }
+        if r.noten[i].i >= alt {
+            alt = r.noten[i].i
+            k = i
+        }
+    }
+    k
+}
+
+fn wart(r: Radio, ab: f32) -> u32 {
+    let t = (r.anfang + (r.schritt.to_f64() + ab.to_f64()) * sechzehntel(r.sender)) * 2000.0
+    let d = std.f64.round(t) - r.takt.to_f64()
+    if d > 0.0 { d.to_u32() } else { 0 }
+}
+
+/// Browser rechnen den angebrochenen ersten Block eines Oszillators (128 Werte) noch mit 440 Hz. Dadurch beginnen die Toene
+/// eines Akkords mit verschiedenen Phasen; ohne das klingen sie haerter als das Original. f: Schwingungen je Abtastwert
+fn anlauf(r: Radio, ab: f32, f: f32) -> f32 {
+    let t = (r.anfang + (r.schritt.to_f64() + ab.to_f64()) * sechzehntel(r.sender)) * 32000.0
+    let k = std.f64.ceil(t).to_u64() & 127
+    std.num.min(k, 128 - k).to_f32() * (0.013_75 - f)
+}
+
+@overflow(wrap)
+fn schieb(ph: u32, d: f32) -> u32 { ph + (d * 4_294_967_296.0).to_i64().to_u32() }
+
+fn note(mut r: Radio, w: u64, m: f32, ab: f32, l: f32, g: f32, form: u32, o: Wie) {
+    let i = frei(r)
+    let l_s = l * sechzehntel(r.sender).to_f32()
+    let fz = midi(m) / RR
+    let x = Note { was: N_TON, weg: w, form, warte: wart(r, ab), n: o.n, v: o.v, g, fz, f: fz, vib: o.vib }
+    x.ta = std.num.max(1, rt(o.a))
+    x.tl = std.num.max(x.ta, rt(l_s))
+    x.te = rt(l_s + 0.35)
+    x.da = g / x.ta.to_f32()
+    x.ziel = g * o.s
+    x.kd = std.f32.exp(-0.0005 / o.d)
+    x.kr = std.f32.exp(-0.0005 / o.r)
+    if o.von > 0.0 {
+        x.f = midi(o.von) / RR
+        x.tf = rt(o.gl)
+        x.kf = std.f32.exp2((m - o.von) / (12.0 * x.tf.to_f32()))
+    }
+    if o.f > 0.0 {
+        x.ff = o.f
+        x.tff = rt(o.ft)
+        x.kff = std.f32.pow(o.f2 / o.f, 1.0 / x.tff.to_f32())
+        tief(mut x.filter, TAU * o.f / RR, 1.584_893_2)
+    }
+    // Browser beginnen Saege in der Mitte des Anstiegs: um 180 Grad versetzt zur fallenden Saege, gleiche Richtung durch das Vorzeichen
+    if form == W_SAEGE {
+        x.ph = [0x8000_0000, 0x8000_0000, 0x8000_0000]
+        x.g = -g
+    }
+    if form == W_SAEGE || form == W_RECHT { x.g *= GIBBS } 
+    x.g = x.g / g
+    let d = anlauf(r, ab, x.f)
+    for k in 0u64..3 {
+        x.v[k] = std.f32.exp2(o.v[k] / 1200.0)
+        x.ph[k] = schieb(x.ph[k], d * x.v[k])
+    }
+    r.noten[i] = x
+}
+
+/// art: 0 Hochpass (Guete in dB), 1 Bandpass
+fn zisch(mut r: Radio, w: u64, ab: f32, l: f32, g: f32, f: f32, art: u32, q: f32) {
+    let i = frei(r)
+    let x = Note { was: N_RAUSCH, weg: w, warte: wart(r, ab), h: g, tl: std.num.max(1, rt(l)), te: rt(l + 0.02) }
+    // Rauschpuffer beginnen zwischen zwei Werten: je Schlag eine andere Mischung aus Nachbarn, das macht sie verschieden hell
+    x.v[0] = zufall(mut r.z)
+    x.kd = std.f32.exp(std.f32.ln(0.001 / g) / (l * 2000.0))
+    if art == 0 { hoch(mut x.filter, TAU * f / RR, dbq(q)) } else { bandp(mut x.filter, TAU * f / RR, q) }
+    r.noten[i] = x
+}
+
+fn kick(mut r: Radio, w: u64, ab: f32, g: f32, f: f32, l: f32, ende: f32) {
+    let i = frei(r)
+    let x = Note { was: N_KICK, weg: w, form: W_SIN, warte: wart(r, ab), h: g, tl: rt(l), te: rt(l + 0.02), f: f / RR, fz: ende / RR, tf: 180 }
+    x.kd = std.f32.exp(std.f32.ln(0.001 / g) / (l * 2000.0))
+    x.kf = std.f32.pow(ende / f, 1.0 / 180.0)
+    x.ph[0] = schieb(0, anlauf(r, ab, x.f))
+    r.noten[i] = x
+}
+
+fn note_takt(mut x: Note, tab: Tabellen, mut z: u32, mut aus: [f32]) {
+    let i1 = x.i + 1
+    let h1: f32 = 0.0
+    if x.was == N_TON {
+        h1 = if i1 <= x.ta { x.da * i1.to_f32() } else if i1 <= x.tl { x.ziel + (x.h - x.ziel) * x.kd } else { x.h * x.kr }
+        // kurz ausblenden statt abreissen
+        if i1 + 8 > x.te { h1 = x.h * 0.6 }
+    } else {
+        h1 = if i1 <= x.tl { x.h * x.kd } else { x.h }
+    }
+    if i1 >= x.te { h1 = 0.0 }
+    if x.was == N_RAUSCH {
+        let b = x.filter
+        let h = x.h
+        let dh = (h1 - h) * 0.0625
+        let m = x.v[0]
+        let n0 = x.v[1]
+        for y in mut aus {
+            let n1 = rauschen(mut z)
+            y += filt(mut b, n0 + (n1 - n0) * m) * h
+            n0 = n1
+            h += dh
+        }
+        x.v[1] = n0
+        x.filter = b
+    } else {
+        let f0 = x.f
+        let f1 = f0
+        if i1 < x.tf { f1 = f0 * x.kf } else if x.tf > 0 {
+            f1 = x.fz
+            x.tf = 0
+        }
+        x.f = f1
+        if x.was == N_KICK {
+            schwinge(tab, W_SIN, mut x.ph[0], f0, f1, x.h, h1, mut aus)
+        } else {
+            if x.vib > 0.0 {
+                f0 *= std.f32.exp2(x.vib / 1200.0 * std.f32.sin(x.vph))
+                x.vph += TAU * 5.6 * 0.0005
+                f1 *= std.f32.exp2(x.vib / 1200.0 * std.f32.sin(x.vph))
+            }
+            if x.ff > 0.0 {
+                let d: [f32; 16] = [0.0; 16]
+                for k in 0..x.n { schwinge(tab, x.form, mut x.ph[k], f0 * x.v[k], f1 * x.v[k], x.g, x.g, mut d) }
+                if x.i < x.tff {
+                    tief(mut x.filter, TAU * x.ff / RR, 1.584_893_2)
+                    x.ff *= x.kff
+                }
+                filtre(mut x.filter, mut d)
+                let h = x.h
+                let dh = (h1 - h) * 0.0625
+                for k in 0u64..16 {
+                    aus[k] += d[k] * h
+                    h += dh
+                }
+            } else {
+                for k in 0..x.n { schwinge(tab, x.form, mut x.ph[k], f0 * x.v[k], f1 * x.v[k], x.h * x.g, h1 * x.g, mut aus) }
+            }
+        }
+    }
+    x.h = h1
+    x.i = i1
+    // unhoerbar leise ausklingende Noten sparen
+    if i1 >= x.te || (i1 > x.tl && x.was == N_TON && h1 < 0.0002 * x.da * x.ta.to_f32()) { x.was = N_LEER }
+}
+
+// ---------- Hall: je Seite 3 Allpaesse und 8 Verzoegerungen ueber eine Hadamard-Mischung, faellt ueberall mit exp(-4.2 t)
+fn hall_block(mut h: Hall, el: [f32], er: [f32], mut l: [f32], mut r: [f32]) {
+    for seite in 0u64..2 {
+        for i in 0..RB {
+            let x = if seite == 0 { el[i] } else { er[i] }
+            for a in seite * 3..seite * 3 + 3 {
+                let k = h.astart[a] + h.apos[a]
+                let v = h.a[k]
+                let y = v - 0.6 * x
+                h.a[k] = x + 0.6 * y
+                h.apos[a] = if h.apos[a] + 1 == AL[a] { 0 } else { h.apos[a] + 1 }
+                x = y
+            }
+            let v: [f32; 8] = [0.0; 8]
+            for j in 0u64..8 { v[j] = h.d[h.start[seite * 8 + j] + h.pos[seite * 8 + j]] }
+            let y = (v[0] - v[1] + v[2] - v[3] + v[4] - v[5] + v[6] - v[7]) * HALL + x * HALL_FRUEH
+            if seite == 0 { l[i] += y } else { r[i] += y }
+            let a0 = v[0] + v[1]
+            let a1 = v[0] - v[1]
+            let a2 = v[2] + v[3]
+            let a3 = v[2] - v[3]
+            let a4 = v[4] + v[5]
+            let a5 = v[4] - v[5]
+            let a6 = v[6] + v[7]
+            let a7 = v[6] - v[7]
+            let b0 = a0 + a2
+            let b1 = a1 + a3
+            let b2 = a0 - a2
+            let b3 = a1 - a3
+            let b4 = a4 + a6
+            let b5 = a5 + a7
+            let b6 = a4 - a6
+            let b7 = a5 - a7
+            v = [b0 + b4, b1 + b5, b2 + b6, b3 + b7, b0 - b4, b1 - b5, b2 - b6, b3 - b7]
+            for j in 0u64..8 {
+                let q = seite * 8 + j
+                let e = v[j] * h.k[q] + x
+                h.d[h.start[q] + h.pos[q]] = if std.f32.abs(e) < 1.0e-12 { 0.0 } else { e }
+                h.pos[q] = if h.pos[q] + 1 == HL[q] { 0 } else { h.pos[q] + 1 }
+            }
+        }
+    }
+}
+
+/// Verzoegerung mit Rueckfuehrung .42; das Ergebnis geht mit .42 in den Ausgang
+fn echo_block(mut e: Echo, el: [f32], er: [f32], mut l: [f32], mut r: [f32]) {
+    let voll: u64 = 40960
+    for i in 0..RB {
+        let a = (e.pos + voll - e.lang) % voll
+        let b = if a == 0 { voll - 1 } else { a - 1 }
+        let yl = 0.42 * (e.d[a * 2] + (e.d[b * 2] - e.d[a * 2]) * e.teil)
+        let yr = 0.42 * (e.d[a * 2 + 1] + (e.d[b * 2 + 1] - e.d[a * 2 + 1]) * e.teil)
+        l[i] += yl
+        r[i] += yr
+        let xl = el[i] + yl
+        let xr = er[i] + yr
+        e.d[e.pos * 2] = if std.f32.abs(xl) < 1.0e-12 { 0.0 } else { xl }
+        e.d[e.pos * 2 + 1] = if std.f32.abs(xr) < 1.0e-12 { 0.0 } else { xr }
+        e.pos = if e.pos + 1 == voll { 0 } else { e.pos + 1 }
+    }
+}
+
+/// 32 Werte in den Ring rechnen
+fn radio_block(mut r: Radio, tab: Tabellen, mut z: u32, roh: bool) {
+    for x in mut r.bus { x = 0.0 }
+    for t in 0u64..2 {
+        let s16 = sechzehntel(r.sender)
+        while (r.anfang + r.schritt.to_f64() * s16) * 2000.0 <= r.takt.to_f64() + 0.5 {
+            schritt_spielen(mut r)
+            r.schritt += 1
+            if r.schritt == 256 {
+                r.schritt = 0
+                r.anfang += 256.0 * s16
+            }
+        }
+        for i in 0..NOTEN {
+            if r.noten[i].was == N_LEER { continue }
+            if r.noten[i].warte > 0 {
+                r.noten[i].warte -= 1
+                continue
+            }
+            let o = r.noten[i].weg * RB + t * TAKT
+            note_takt(mut r.noten[i], tab, mut z, mut r.bus[o..o + TAKT])
+        }
+        r.takt += 1
+    }
+    for x in mut r.bl { x = 0.0 }
+    for x in mut r.br { x = 0.0 }
+    for x in mut r.hl { x = 0.0 }
+    for x in mut r.hr { x = 0.0 }
+    let el: [[f32; 32]; 2] = [[0.0; 32], [0.0; 32]]
+    let er: [[f32; 32]; 2] = [[0.0; 32], [0.0; 32]]
+    let echos: u32 = 0
+    for w in 0..WEGE {
+        let g = r.wege[w].g
+        if g == 0.0 { continue }
+        let o = w * RB
+        if r.wege[w].zerr {
+            for i in o..o + RB {
+                let p = klemm((r.bus[i] + 1.0) * 511.5, 0.0, 1023.0)
+                let k = std.num.min(p.to_u64(), 1022)
+                let a = r.kurve[w * 1024 + k]
+                r.bus[i] = a + (r.kurve[w * 1024 + k + 1] - a) * (p - k.to_f32())
+            }
+        }
+        if r.wege[w].tp { filtre(mut r.wege[w].ftp, mut r.bus[o..o + RB]) }
+        if r.wege[w].hp { filtre(mut r.wege[w].fhp, mut r.bus[o..o + RB]) }
+        let gl = g * r.wege[w].l
+        let gr = g * r.wege[w].r
+        let hall = r.wege[w].hall
+        let en = r.wege[w].echo
+        for i in 0..RB {
+            let x = r.bus[o + i]
+            r.bl[i] += x * gl
+            r.br[i] += x * gr
+            r.hl[i] += x * gl * hall
+            r.hr[i] += x * gr * hall
+        }
+        if en > 0 {
+            echos |= en
+            for i in 0..RB {
+                el[(en - 1).to_u64()][i] += r.bus[o + i] * gl
+                er[(en - 1).to_u64()][i] += r.bus[o + i] * gr
+            }
+        }
+    }
+    hall_block(mut r.hall, r.hl, r.hr, mut r.bl, mut r.br)
+    for e in 0u64..2 { if (echos >> e.to_u32()) & 1 == 1 { echo_block(mut r.echo[e], el[e], er[e], mut r.bl, mut r.br) } }
+    komprimiere(mut r.aus, mut r.bl, mut r.br)
+    let n = R_NORM[r.sender.to_u64()] * 1.1
+    for i in 0..RB {
+        let k = (r.schreib + i) & (RING - 1)
+        r.rl[k] = if roh { r.bl[i] } else { std.f32.tanh(r.bl[i] * n) * 0.92 }
+        r.rr[k] = if roh { r.br[i] } else { std.f32.tanh(r.br[i] * n) * 0.92 }
+    }
+    r.schreib += RB
+}
+
+/// Kubisch zwischen vier Stuetzwerten: weniger Spiegeltoene als die lineare Angleichung im Browser
+@inline
+fn kubisch(a: f32, b: f32, c: f32, d: f32, t: f32) -> f32 { b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a))) }
+
+/// Radio zu l und r addieren
+fn radio_bild(mut r: Radio, p: Vec<f32>, tab: Tabellen, mut z: u32, mut l: [f32], mut rechts: [f32]) {
+    let rate: f32 = RR / r.je.to_f32()
+    let wechsel = r.neu != r.sender
+    let ziel: f32 = if p[P_TON] <= 0.5 || r.neu == 0 { 0.0 } else if p[P_PAUSE] > 0.5 || p[P_SCHWIMMT] > 0.5 { 0.1 } else { 0.42 }
+    ziel *= klemm(p[P_RADIO], 0.0, 1.0)
+    let g = r.g
+    r.g += (ziel - g) * (1.0 - std.f32.exp(-128.0 / (rate * 0.15)))
+    if r.sender != 0 && (r.g > 1.0e-5 || g > 1.0e-5) {
+        let dg = (r.g - g) / 128.0
+        // beim Wechsel blendet der alte Sender in diesem Bild aus
+        let b: f32 = 1.0
+        let db: f32 = if wechsel { 0.007_812_5 } else { 0.0 }
+        if r.suche > 0.0 {
+            let dt = 1.0 / rate
+            for i in 0..l.len() {
+                if i & 15 == 0 {
+                    let s = std.f32.sin(r.st * 9.0)
+                    bandp(mut r.fs, TAU * (900.0 + 1600.0 * s * s) * dt, 1.2)
+                }
+                r.st += dt
+                let y = filt(mut r.fs, rauschen(mut z)) * 0.1 * g * b
+                l[i] += y
+                rechts[i] += y
+                g += dg
+                b -= db
+            }
+            r.suche -= l.len().to_f32() * dt
+        } else {
+            let roh = (p[P_PRUEF].to_u32() & 4) != 0
+            for i in 0..l.len() {
+                let k = r.lese.to_u64()
+                while k + 3 >= r.schreib { radio_block(mut r, tab, mut z, roh) }
+                let t = (r.lese - k.to_f64()).to_f32()
+                let m = RING - 1
+                let (a, c, d, e) = (k & m, (k + 1) & m, (k + 2) & m, (k + 3) & m)
+                l[i] += kubisch(r.rl[a], r.rl[c], r.rl[d], r.rl[e], t) * g * b
+                rechts[i] += kubisch(r.rr[a], r.rr[c], r.rr[d], r.rr[e], t) * g * b
+                r.lese += r.je
+                g += dg
+                b -= db
+            }
+        }
+    }
+    if wechsel { radio_start(mut r, r.neu) }
+}

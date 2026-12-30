@@ -1,0 +1,211 @@
+// Das Corona im Getraenkehalter: Flasche mit echtem Fluessigkeitsspiegel und der Griff danach (Oberkoerper, Zwei-Knochen-Arme, Kopf)
+namespace cruiser
+
+const FH: f64 = 0.232
+const GRIFF: f64 = 0.150
+const HALTER: V3 = V3 { x: 1.2, y: 0.8925, z: 0.2 }
+const MUND: V3 = V3 { x: 0.384, y: 1.170, z: 0.38 }
+const PROFIL: [(f64, f64); 20] = [(0.0, 0.004), (0.018, 0.002), (0.0275, 0.0015), (0.0302, 0.005), (0.0305, 0.012), (0.0305, 0.118), (0.0298, 0.128), (0.0268, 0.141), (0.0215, 0.154), (0.0172, 0.167),
+    (0.0150, 0.182), (0.0138, 0.205), (0.0136, 0.214), (0.0150, 0.2155), (0.0152, 0.221), (0.0140, 0.223), (0.0143, 0.2305), (0.0128, 0.232), (0.0108, 0.231), (0.0104, 0.222)]
+pub const TUCH: u64 = 262144
+pub const BIER: u64 = 524288
+
+pub struct Corona { t: f64 = -1.0, voll: f64 = 1.0, v0: f64 = 1.0, versatz: V3 = V3 {}, g: V3 = V3 {}, r: Q = Q {}, gda: bool = false, ort: V3 = HALTER, q: Q = Q {}, an: bool = true,
+    probe: Vec<V3>, gew: Vec<f64>, pegel: f64 = 0.0, np: Netzpuffer = Netzpuffer {}, glas: u32 = 0, etikett: u32 = 0, p: u32 = 0, ps: u32 = 0, l: [i32; 3] = [0; 3] }
+
+/// Punkt fuer ein Netz mit Bildort (7 Worte)
+fn Geo.punkt7(mut g: Geo, p: V3, n: V3, stoff: u64, u: f64, v: f64) {
+    g.v.push(p.x.to_f32().to_bits())
+    g.v.push(p.y.to_f32().to_bits())
+    g.v.push(p.z.to_f32().to_bits())
+    g.v.push(i16wort(n.x.to_f32()) | (i16wort(n.y.to_f32()) << 16))
+    g.v.push(i16wort(n.z.to_f32()) | (stoff.to_u32() << 16))
+    if g.breite == 7 { g.v.push(u.to_f32().to_bits())
+        g.v.push(v.to_f32().to_bits()) }
+}
+/// Drehkoerper aus einem Profil (Radius, Hoehe)
+fn Geo.drehkoerper(mut g: Geo, p: [(f64, f64)], seg: u64, stoff: u64) {
+    let b = (g.v.len() / g.breite).to_u32()
+    let n = p.len()
+    let nn: Vec<(f64, f64)> = []
+    for j in 0..n {
+        let nx: f64 = 0.0
+        let ny: f64 = 0.0
+        for k in 0u64..2 { if j + k == 0 || j + k >= n { continue }
+            let (r0, y0) = p[j + k - 1]
+            let (r1, y1) = p[j + k]
+            let l = max(1e-9, hypot(r1 - r0, y1 - y0))
+            nx += (y1 - y0) / l
+            ny -= (r1 - r0) / l }
+        let l = max(1e-9, hypot(nx, ny))
+        nn.push((nx / l, ny / l))
+    }
+    for i in 0..seg + 1 { let w = i.to_f64() / seg.to_f64() * ZPI
+        for j in 0..n { let (r, y) = p[j]
+            let (a, c) = nn[j]
+            g.punkt7(v3(r * sin(w), y, r * cos(w)), v3(a * sin(w), c, a * cos(w)), stoff, i.to_f64() / seg.to_f64(), 0.0) } }
+    let N = n.to_u32()
+    for i in 0..seg.to_u32() { for j in 0..N - 1 { let q = b + j + i * N
+        for k in [q, q + N, q + 1, q + N + 1, q + 1, q + N] { g.i.push(k) } } }
+}
+pub fn corona_neu() -> Corona needs { G } {
+    let c = Corona { probe: [], gew: [] }
+    c.p = shader("#define TEIL\n#define BILDUV\n", [G_STOFFE, G_MODELL_VS], [G_DUNST, G_OBER, G_LICHT, G_PBR, G_ORT, G_MODELL_FS])
+    c.ps = shader("#define TEIL\n", [G_STOFFE, G_MODELL_VS], [G_TIEFE_FS])
+    c
+}
+pub fn Corona.baue(mut c: Corona, mut st: Stoffe) needs { G, Z } {
+    verdrahte(c.p)
+    verdrahte(c.ps)
+    c.l = [G.ort(c.p, "uBoot"), G.ort(c.p, "uPegel"), G.ort(c.ps, "uBoot")]
+    let s_glas = st.dazu("c:glas", Stoff { r: 0.823, g: 0.896, b: 0.855, rau: 0.03, umwelt: 1.5, deck: 0.24 })
+    let s_bier = st.dazu("c:bier", Stoff { r: 0.745, g: 0.323, b: 0.0116, rau: 0.12, leucht: 0.11, was: BIER })
+    let s_etik = st.dazu("c:etikett", Stoff { rau: 0.45, was: 2048 | 65536 })
+    let s_lim = st.dazu("c:limette", Stoff { r: 0.212, g: 0.423, b: 0.0232, rau: 0.5 })
+    let innen: Vec<(f64, f64)> = []
+    for i in 0u64..17 { let (r, y) = PROFIL[i]
+        innen.push((max(0.0, r - 0.0022), max(0.007, y))) }
+    for i in 0u64..26 {
+        let y = 0.008 + i.to_f64() / 25.0 * (FH - 0.012)
+        let r: f64 = 0.0105
+        for j in 1..innen.len() { let (r1, y1) = innen[j]
+            if y1 >= y { let (r0, y0) = innen[j - 1]
+                r = r0 + (r1 - r0) * (y - y0) / max(1e-5, y1 - y0)
+                break } }
+        for k in 0u64..9 { let R = r * (if k == 0 { 0.0 } else if k < 5 { 0.72 } else { 0.95 })
+            let w = k.to_f64() * PI / 2.0 + (if k > 4 { 0.78 } else { 0.0 })
+            c.probe.push(v3(cos(w) * R, y, sin(w) * R))
+            c.gew.push(r * r) }
+    }
+    let g = Geo { v: [], i: [], breite: 7 }
+    g.drehkoerper(innen, 28, s_bier)
+    // Etikett: offener Zylinder
+    let b = (g.v.len() / 7).to_u32()
+    for i in 0u64..41 { let u = i.to_f64() / 40.0
+        let n = v3(sin(u * ZPI), 0.0, cos(u * ZPI))
+        g.punkt7(v3(n.x * 0.0308, 0.022, n.z * 0.0308), n, s_etik, u, 0.0)
+        g.punkt7(v3(n.x * 0.0308, 0.114, n.z * 0.0308), n, s_etik, u, 1.0) }
+    for i in 0u32..40 { let q = b + i * 2
+        for k in [q, q + 2, q + 1, q + 1, q + 2, q + 3] { g.i.push(k) } }
+    // Limettenspalte
+    let d = (g.v.len() / 7).to_u32()
+    let ql = qx(0.35)
+    for j in 0u64..9 { for i in 0u64..15 { let ph = i.to_f64() / 14.0 * ZPI
+        let th = j.to_f64() / 8.0 * PI / 2.0
+        let e = v3(-cos(ph) * sin(th), cos(th), sin(ph) * sin(th))
+        g.punkt7(ql.dreh(v3(e.x * 0.0098, e.y * 0.01666, e.z * 0.00784)).plus(v3(0.0, 0.211, 0.0)), ql.dreh(v3(e.x, e.y / 1.7, e.z / 0.8)).norm(), s_lim, 0.0, 0.0) } }
+    for j in 0u32..8 { for i in 0u32..14 { let q = d + j * 15 + i
+        for k in [q, q + 15, q + 1, q + 1, q + 15, q + 16] { g.i.push(k) } } }
+    c.glas = g.i.len().to_u32()
+    g.drehkoerper(PROFIL, 40, s_glas)
+    c.np = netzpuffer(g)
+    let z = Z.flaeche("", 1024, 512)
+    for m in [256.0f64, 768.0] {
+        Z.fuell(z, "#f7f3e4")
+        Z.schrift(z, "italic 700 132px Georgia, serif", 1)
+        Z.text(z, "Corona", m, 253.0)
+        Z.fuell(z, "#d9a72e")
+        Z.eck(z, m - 205.0, 104.0, 410.0, 8.0)
+        Z.eck(z, m - 205.0, 420.0, 410.0, 8.0)
+        Z.fuell(z, "#17386e")
+        Z.eck(z, m - 205.0, 312.0, 410.0, 92.0)
+        Z.fuell(z, "#f7f3e4")
+        Z.schrift(z, "600 46px Georgia, serif", 1)
+        Z.text(z, "ATTERSEE", m, 375.0)
+    }
+    c.etikett = G.tex(TEX2, WDH, LINMIP, LIN, 8)
+    Z.tex(z, c.etikett)
+}
+pub fn Corona.halter(mut c: Corona) { c.ort = HALTER
+    c.q = Q {} }
+pub fn Corona.stopp(mut c: Corona) { c.t = -1.0
+    c.versatz = V3 {}
+    c.halter() }
+/// Schluck beginnen; 0 = laeuft schon, 1 = getrunken, 2 = neue Flasche
+pub fn Corona.trinke(mut c: Corona) -> u64 { if c.t >= 0.0 { return 0 }
+    let neu = c.voll < 0.12
+    if neu { c.voll = 1.0 }
+    c.t = 0.0
+    c.v0 = c.voll
+    if neu { 2 } else { 1 } }
+/// nach der Bewegungsspur; e = Boot und Figur, g rechnet im Raum des Boots
+pub fn Corona.update(mut c: Corona, dt: f64, mut e: Eigen, mut g: Gang) {
+    if c.t >= 0.0 && g.da {
+        c.t += dt
+        let t = c.t
+        if t > 6.3 { c.stopp()
+            c.voll = max(0.0, c.v0 - 0.2) }
+        else {
+            g.ra = Raum { p: e.f_ort, q: e.f_q }
+            let (pL, qL) = g.lage(e.figur, HAND)
+            let (pR, qR) = g.lage(e.figur, HAND + 1)
+            let eL = g.ort(e.figur, UNTERARM).minus(g.ort(e.figur, OBERARM))
+            let eR = g.ort(e.figur, UNTERARM + 1).minus(g.ort(e.figur, OBERARM + 1))
+            let k0 = g.ort(e.figur, KOPF)
+            if !c.gda { c.gda = true
+                // Handrahmen: Achse der Knoechel, Handflaeche
+                let kn = g.fing(e.figur, 0).plus(g.fing(e.figur, 6)).plus(g.fing(e.figur, 12)).plus(g.fing(e.figur, 18)).mal(0.25)
+                let sp = g.fing(e.figur, 2).plus(g.fing(e.figur, 8)).plus(g.fing(e.figur, 14)).plus(g.fing(e.figur, 20)).mal(0.25)
+                let A = g.fing(e.figur, 18).minus(g.fing(e.figur, 0)).norm()
+                let n = kn.minus(pL).kreuz(A).norm()
+                let d = A.kreuz(n)
+                let i = qL.konj()
+                c.g = i.dreh(kn.plus(sp).mal(0.5).minus(pL))
+                let M = M4 { m: [d.x, d.y, d.z, 0.0, A.x, A.y, A.z, 0.0, n.x, n.y, n.z, 0.0, 0.0, 0.0, 0.0, 1.0] }
+                c.r = i.mal(M.quat()).konj() }
+            let greif = sm(0.0, 1.0, t) * (1.0 - sm(5.4, 6.3, t))
+            let beug = sm(0.0, 0.95, t) * (1.0 - sm(1.25, 2.1, t)) + sm(4.1, 5.15, t) * (1.0 - sm(5.4, 6.2, t))
+            let hin = sm(1.2, 2.35, t) * (1.0 - sm(4.1, 5.25, t))
+            let kipp = sm(2.2, 2.7, t) * (1.0 - sm(3.9, 4.25, t))
+            c.voll = c.v0 - 0.2 * sm(2.6, 3.9, t)
+            g.dreh(mut e.figur, BAUCH, qz(-beug * 0.76 + kipp * 0.07).mal(qy(-beug * 0.55)))
+            g.dreh(mut e.figur, SCHULTER, qy(-beug * 0.30))
+            g.dreh(mut e.figur, KOPF, qy(beug * 0.40).mal(qz(beug * 0.52 + kipp * 0.26)))
+            c.versatz = g.ort(e.figur, KOPF).minus(k0)
+            let phi = hin * 1.15 + kipp * (0.62 + (1.0 - c.voll) * 0.42)
+            let mund = MUND.plus(c.versatz).plus(v3(-0.05 * sin(kipp * 0.26), 0.014 * kipp, 0.0))
+            let G0 = v3(HALTER.x, HALTER.y + GRIFF, HALTER.z)
+            let G3 = mund.plusmal(v3(-sin(phi), cos(phi), 0.0), -(FH - GRIFF))
+            let h = hin
+            let i = 1.0 - h
+            let Gr = G0.mal(i * i * i).plusmal(v3(1.17, G0.y + 0.13, 0.2), 3.0 * i * i * h).plusmal(v3(0.86, 1.08, 0.27), 3.0 * i * h * h).plusmal(G3, h * h * h)
+            let qH = qz(phi).mal(c.r)
+            let pH = Gr.minus(qH.dreh(c.g))
+            let an = pL.zu(pH, greif)
+            an.y += 0.10 * sin(PI * greif) * (1.0 - hin)
+            g.kette(mut e.figur, OBERARM, an, eL.zu(v3(-0.15, -1.0, -0.45), greif))
+            g.setze_q(mut e.figur, HAND, qL.zu(qH, greif))
+            g.kette(mut e.figur, OBERARM + 1, pR, eR)
+            g.setze_q(mut e.figur, HAND + 1, qR)
+            if t > 1.05 && t < 5.4 { let (p, q) = g.lage(e.figur, HAND)
+                c.q = q.mal(c.r.konj())
+                c.ort = p.plus(q.dreh(c.g)).minus(c.q.dreh(v3(0.0, GRIFF, 0.0))) } else { c.halter() }
+            g.ra = Raum {}
+        }
+    }
+    // Fluessigkeitsspiegel: waagrechte Ebene, unter der genau der Fuellstand Platz hat (Halbierung statt Sortieren)
+    let q = e.q.mal(c.q)
+    let o = e.ort.plus(e.q.dreh(c.ort))
+    let ges: f64 = 0.0
+    for w in c.gew { ges += w }
+    let soll = ges * c.voll * 0.86
+    let lo: f64 = -0.26
+    let hi: f64 = 0.26
+    for runde in 0u64..12 { let mi = (lo + hi) / 2.0
+        let s: f64 = 0.0
+        for k in 0..c.probe.len() { let p = c.probe[k]
+            if 2.0 * (q.x * q.y + q.w * q.z) * p.x + (1.0 - 2.0 * (q.x * q.x + q.z * q.z)) * p.y + 2.0 * (q.y * q.z - q.w * q.x) * p.z < mi { s += c.gew[k] } }
+        if s < soll { lo = mi } else { hi = mi } }
+    c.pegel = if c.voll < 0.03 { -99.0 } else { o.y + hi }
+}
+fn Corona.matrix(c: Corona, e: Eigen, R: V3) -> [f32; 16] { m4tq(e.ort.minus(R), e.q).mal(m4tq(c.ort, c.q)).f32() }
+/// was: 0 Bier, Etikett, Limette; 1 Glas; 2 Schatten
+pub fn Corona.zeichne(c: Corona, e: Eigen, R: V3, was: u64) needs { G } {
+    if !c.an || !e.boot_an || c.np.n == 0 { return }
+    G.nutze(if was == 2 { c.ps } else { c.p })
+    G.m4(if was == 2 { c.l[2] } else { c.l[0] }, c.matrix(e, R))
+    if was != 2 { G.f1(c.l[1], c.pegel)
+        G.tex_an(8, TEX2, c.etikett) }
+    G.vao_an(c.np.vao)
+    if was == 1 { G.elemente(DREI, c.np.n - c.glas, U32, c.glas * 4) } else { G.elemente(DREI, c.glas, U32, 0) }
+}

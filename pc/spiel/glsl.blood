@@ -1,0 +1,99 @@
+// Gemeinsame Shaderteile: Szenenblock, Himmel, Dunst, Oberflaechen, Licht und Schatten.
+// Alle Durchgaenge rechnen kamerarelativ (rel = Welt - uC), damit in 14 km Entfernung vom Ursprung nichts zittert.
+namespace cruiser
+
+const G_KOPF: str = r#"#version 300 es
+precision highp float; precision highp int; precision highp sampler2D; precision highp sampler2DArray; precision highp sampler2DShadow; precision highp samplerCube;
+#define texture2D texture
+layout(std140) uniform Szene { mat4 uVP; mat4 uV; mat4 uSchattenM; mat4 uS2M; vec4 kC, kSonne, kFarbe, kZenit, kHorizont, kGlanz, kMisc, kVers, kFeuer, kBild; };
+#define uC kC.xyz
+#define uKlipp kC.w
+#define uSonne kSonne.xyz
+#define uBed kSonne.w
+#define uSonnenfarbe kFarbe.rgb
+#define uDecke kFarbe.w
+#define uZenit kZenit.rgb
+#define uWolkendrehung kZenit.w
+#define uHorizont kHorizont.rgb
+#define uNacht kHorizont.w
+#define uGlanz kGlanz.rgb
+#define uDunst kGlanz.w
+#define uT kMisc.x
+#define uUnter kMisc.y
+#define uS2an kMisc.z
+#define uNahan kMisc.w
+#define uWindst kBild.x
+"#
+const G_VS: str = r#"
+#define varying out
+#define attribute in
+#define WELT(P) (uVP*vec4((P)-uC, 1.))
+#define REL(P) (uVP*vec4(P, 1.))
+"#
+const G_FS: str = r#"
+#define varying in
+layout(location = 0) out vec4 fragAus;
+#define gl_FragColor fragAus
+"#
+const G_HIMMEL: str = r#"
+uniform sampler2D uWolken;
+vec3 himmelBasis(vec3 d){ float h = max(d.y, 0.); float k = pow(1.-h, 3.2); vec3 c = mix(uZenit, uHorizont, k); float g = max(dot(d, uSonne), 0.); float g2 = g*g, g6 = g2*g2*g2; c += uGlanz*(g6*.12+pow(g, 60.)*.35+pow(g, 700.)*1.6); return c; }
+vec4 wolken(vec3 d){ float az = atan(d.x, -d.z)/6.2831853+uWolkendrehung; float el = asin(clamp(d.y, 0., 1.))/1.5707963; vec3 t = textureLod(uWolken, vec2(fract(az), el), 0.).rgb; float w = t.r/max(t.b, .02); float a = smoothstep(.40-uBed*.55, .82-uBed*.5, w)*smoothstep(.0, .05, el);
+  float l = dot(t, vec3(.33)); float g = max(dot(d, uSonne), 0.); vec3 c = (uHorizont*.55+uSonnenfarbe*(.16+.55*l*l+.25*pow(g, 10.)))*(.45+l*.75)*(1.-uBed*.35); return vec4(c, clamp(a*uDecke, 0., 1.)); }
+vec3 himmel(vec3 d){ vec3 c = himmelBasis(d); vec4 w = wolken(d); c = mix(c, w.rgb, w.a); c = mix(c, uHorizont*.80+uZenit*.2, clamp(uDecke-1., 0., 1.)*.75); return c; }
+"#
+const G_DUNST: str = r#"
+vec3 dunstR(vec3 col, vec3 v){ float L = length(v); vec3 d = v/max(L, 1e-3); float f = 1.-exp(-L*uDunst*1.0e-5*(2.5+3.*max(uDecke-1., 0.)*4.)); float s = max(dot(d, uSonne), 0.), s2 = s*s; vec3 b = mix(uHorizont*.82+uZenit*.10, uGlanz*.25+uHorizont*.75, s2*s2*s); return mix(col, b, f); }
+vec3 dunst(vec3 col, vec3 P, vec3 C){ return dunstR(col, P-C); }
+"#
+/// Oberflaechen aus data/ober.webp: x = Helligkeit um 1, y = Hoehe 0..1, z = Farbstich
+const G_OBER: str = r#"
+uniform sampler2DArray uOber;
+vec3 ober(vec2 u, float l){ vec3 t = texture(uOber, vec3(u, l)).rgb; return vec3(t.r*t.r*4., t.g, (t.b-.5)*2.); }
+vec3 faerbe(vec3 a, vec3 t, float k){ return a*mix(vec3(1.), max(vec3(0.), t.x*vec3(1.+t.z*.5, 1., 1.-t.z*.5)), k); }
+vec3 beule(vec3 N, vec3 P, float h){ vec3 a = dFdx(P), b = dFdy(P), r1 = cross(b, N), r2 = cross(N, a); float d = dot(a, r1); vec3 q = abs(d)*N-sign(d)*(dFdx(h)*r1+dFdy(h)*r2); float l = dot(q, q); return l > 1e-20 ? q/sqrt(l) : N; }
+"#
+const G_LICHT: str = r#"
+uniform sampler2DShadow uSchatten, uS2;
+float schattenS2(vec3 R){ if (uS2an < .5) return 1.; vec3 q = (uS2M*vec4(R, 1.)).xyz; float r = min(min(q.x, q.y), min(1.-q.x, 1.-q.y)); if (r <= 0. || q.z >= 1.) return 1.; float a = 0.; for (int i = 0; i < 4; i++) a += texture(uS2, vec3(q.xy+vec2(float(i%2)-.5, float(i/2)-.5)*.0009, q.z-.0010)); return mix(1., a*.25, smoothstep(0., .08, r)); }
+float schattenNah(vec3 R, float bias){ if (uNahan < .5) return 1.; vec3 q = (uSchattenM*vec4(R, 1.)).xyz; if (min(min(q.x, q.y), min(1.-q.x, 1.-q.y)) < .01 || q.z >= 1.) return 1.; float a = 0., e = kBild.y; for (int i = 0; i < 4; i++) a += texture(uSchatten, vec3(q.xy+vec2(float(i%2)*2.-1., float(i/2)*2.-1.)*e*.85, q.z-bias)); return a*.25; }
+float schattenR(vec3 R){ return schattenNah(R, .0015)*schattenS2(R); }
+float schatten(vec3 P){ return schattenR(P-uC); }
+vec3 beleuchte(vec3 alb, vec3 N, float ao, vec3 R){ float nl = max(dot(N, uSonne), 0.); if (nl > 0.) nl *= schattenR(R); vec3 h = uHorizont*.55+uZenit*.60; return alb*(uSonnenfarbe*nl*.36+mix(h, vec3(dot(h, vec3(.33))), .62)*(.66+.34*N.y)*ao*1.05+vec3(uNacht)*.004); }
+"#
+const G_VOLL: str = r#"
+out vec2 vUv; void main(){ vec2 p = vec2(gl_VertexID == 1 ? 3. : -1., gl_VertexID == 2 ? 3. : -1.); vUv = p*.5+.5; gl_Position = vec4(p, 0., 1.); }
+"#
+
+/// Feste Texturplaetze fuer alle Programme
+const PLAETZE: [(str, u32); 34] = [("uWolken", 0), ("uRausch", 1), ("uOber", 2), ("uSchatten", 3), ("uS2", 4), ("uEnv", 5), ("uIrr", 6), ("uInst", 7),
+    ("uBildA", 8), ("uBildB", 9), ("uOrtho", 10), ("uUfer", 11), ("uUferId", 12), ("uFeinT", 13), ("uBaum", 10), ("uBaumN", 11),
+    ("uSzene", 2), ("uTiefe", 3), ("uSpiegel", 4), ("uSpT", 5), ("uWelle", 6), ("uSchaum", 7), ("uK1", 8), ("uK2", 9), ("uGischtT", 10),
+    ("uRa", 11), ("Z", 0), ("T", 0), ("F", 0), ("B", 1), ("uQuelle", 0), ("A", 2), ("uKnochen", 12), ("uFest", 14)]
+
+pub fn programm(vs: str, fs: str) -> u32 needs { G } {
+    let p = G.prog(vs, fs)
+    p
+}
+/// Programm aus Teilen: gemeinsame Koepfe, dann eigener Text
+pub fn shader(defs: str, vs: [str], fs: [str]) -> u32 needs { G } {
+    let a: str = ""
+    a.push(G_KOPF)
+    a.push(defs)
+    a.push(G_VS)
+    for t in vs { a.push(t) }
+    let b: str = ""
+    b.push(G_KOPF)
+    b.push(defs)
+    b.push(G_FS)
+    for t in fs { b.push(t) }
+    G.prog(a, b)
+}
+/// nach dem Uebersetzen: Bloecke und Texturplaetze binden
+pub fn verdrahte(p: u32) needs { G } {
+    G.block(p, "Szene", 0)
+    G.block(p, "Stoffe", 1)
+    G.block(p, "Knochen", 2)
+    G.block(p, "Wellen", 3)
+    for (n, i) in PLAETZE { G.einheit(p, n, i) }
+}

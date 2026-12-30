@@ -1,0 +1,283 @@
+// GLB-Modelle lesen: Knoten, Netze (zu einem Puffer verschmolzen), Materialtabelle, Skelett, Bewegungen
+namespace cruiser
+
+
+pub fn jf(v: std.json.Value, k: str, sonst: f64) -> f64 { if v.get_view(k) is .Some(x) { x.as_f64() ?? sonst } else { sonst } }
+pub fn ju(v: std.json.Value, k: str, sonst: u64) -> u64 { if v.get_view(k) is .Some(x) { x.as_u64() ?? sonst } else { sonst } }
+pub fn jat(v: std.json.Value, i: u64) -> f64 { if v.at_view(i) is .Some(x) { x.as_f64() ?? 0.0 } else { 0.0 } }
+pub fn jatu(v: std.json.Value, i: u64) -> u64 { if v.at_view(i) is .Some(x) { x.as_u64() ?? 0 } else { 0 } }
+pub fn js(v: std.json.Value, k: str) -> str { if v.get_view(k) is .Some(x) { x.as_str() ?? "" } else { "" } }
+
+/// Materialien aller Modelle in einer Tabelle (16 Zahlen je Stoff, siehe G_STOFFE)
+pub struct Stoffe { namen: Vec<str>, d: Vec<f32>, neu: bool = true, puffer: u32 = 0 }
+@derive(Copy)
+pub struct Stoff { r: f64 = 1.0, g: f64 = 1.0, b: f64 = 1.0, rau: f64 = 0.5, metall: f64 = 0.0, lack: f64 = 0.0, lackrau: f64 = 0.0, samt: f64 = 0.0,
+    spez: f64 = 1.0, was: u64 = 0, umwelt: f64 = 1.0, leucht: f64 = 0.0, lage: f64 = 0.0, wdh: f64 = 0.0, tief: f64 = 0.0, deck: f64 = 1.0 }
+pub fn stoffe_neu() -> Stoffe { Stoffe { namen: [], d: [] } }
+pub fn Stoffe.setze(mut s: Stoffe, i: u64, m: Stoff) {
+    let w: [f64; 16] = [m.r, m.g, m.b, m.rau, m.metall, m.lack, m.lackrau, m.samt, m.spez, m.was.to_f64(), m.umwelt, m.leucht, m.lage, m.wdh, m.tief, m.deck]
+    for k in 0u64..16 { s.d[i * 16 + k] = w[k].to_f32() }
+    s.neu = true
+}
+pub fn Stoffe.dazu(mut s: Stoffe, name: str, m: Stoff) -> u64 {
+    for i in 0..s.namen.len() { if s.namen[i] == name { return i } }
+    let i = s.namen.len()
+    if i >= 254 { return 0 }
+    s.namen.push(name.clone())
+    for k in 0u64..16 { s.d.push(0.0) }
+    s.setze(i, m)
+    i
+}
+pub fn Stoffe.lade(mut s: Stoffe) needs { G } {
+    if !s.neu { return }
+    s.neu = false
+    if s.puffer == 0 { s.puffer = G.puffer_leer(UBO, 16320, LEB) }
+    G.puffer_teil_f(UBO, s.puffer, 0, s.d)
+    G.ubo(1, s.puffer)
+}
+
+pub struct Knoten { name: str, eltern: u64 = 9999, t: V3 = V3 {}, q: Q = Q {}, s: V3 = V3 { x: 1.0, y: 1.0, z: 1.0 }, netz: u64 = 9999 }
+/// Dreiecke eines Netzes, geordnet: ueberall sichtbar | nicht im Spiegel | nicht im Spiegel, kein Schatten | durchsichtig
+@derive(Copy)
+pub struct Netz { ab: [u32; 5] }
+pub fn Netz.alles(n: Netz) -> u32 { n.ab[4] - n.ab[0] }
+/// Eckpunkte als 32-Bit-Worte: Ort (3 f32), Normale + Stoff (4 i16); beim Skelett dazu Gelenke, Gewichte, Bildort, Farbe
+pub struct Geo { v: Vec<u32>, i: Vec<u32>, breite: u64 }
+pub struct Spur { knoten: u64, was: u64, stufe: bool, zeit: Vec<f32>, wert: Vec<f32> }
+pub struct Clip { name: str, dauer: f64, spuren: Vec<Spur> }
+pub struct Modell { knoten: Vec<Knoten>, netze: Vec<Netz>, gelenke: Vec<u64>, bind: Vec<M4>, clips: Vec<Clip>, bilder: Vec<(u64, u64)> }
+pub fn Modell.finde(m: Modell, name: str) -> u64 { for i in 0..m.knoten.len() { if m.knoten[i].name == name { return i } }
+    9999 }
+
+@derive(Copy)
+struct Zugriff { ab: u64, schritt: u64, typ: u64, n: u64 }
+fn groesse_typ(t: u64) -> u64 { if t == 5121 || t == 5120 { 1 } else if t == 5123 || t == 5122 { 2 } else { 4 } }
+fn zugriff(j: std.json.Value, bin: u64, nr: u64) -> Zugriff {
+    let z = Zugriff { ab: 0, schritt: 0, typ: 5126, n: 0 }
+    if j.get_view("accessors") is .Some(aa) { if aa.at_view(nr) is .Some(a) { if j.get_view("bufferViews") is .Some(bb) { if bb.at_view(ju(a, "bufferView", 0)) is .Some(b) {
+        let typ = ju(a, "componentType", 5126)
+        let art = js(a, "type")
+        let k: u64 = if art == "SCALAR" { 1 } else if art == "VEC2" { 2 } else if art == "VEC3" { 3 } else if art == "VEC4" { 4 } else { 16 }
+        let eng = k * groesse_typ(typ)
+        z = Zugriff { ab: bin + ju(b, "byteOffset", 0) + ju(a, "byteOffset", 0), schritt: ju(b, "byteStride", eng), typ, n: ju(a, "count", 0) }
+    } } } }
+    z
+}
+@inline pub fn lf(d: [u8], at: u64) -> f32 { std.f32.from_bits(std.bytes.load_u32_le(d, at)) }
+@inline pub fn i16wort(x: f32) -> u32 { let v = (std.f32.clamp(x, -1.0, 1.0) * 32767.0).to_i32()
+    (v & 65535).to_u32() }
+
+fn enthaelt(n: str, xs: [str]) -> bool { for x in xs { if n.contains(x) { return true } }
+    false }
+fn beginnt(n: str, xs: [str]) -> bool { for x in xs { if n.starts_with(x) { return true } }
+    false }
+
+/// Oberflaeche in ober.webp: Lage, Wiederholungen je Meter, Tiefe
+fn oberfl(n: str) -> (f64, f64, f64) {
+    if n == "schindel" { (6.0, 0.42, 0.035) } else if n == "schindelwand" { (6.0, 0.55, 0.025) } else if n == "ziegeldach" || n == "moosdach" { (5.0, 0.33, 0.05) } else if n == "rotdach" { (5.0, 0.7, 0.03) }
+    else if n == "putz" { (4.0, 0.33, 0.004) } else if n == "putzgrau" { (4.0, 0.5, 0.006) } else if n == "bruchstein" { (8.0, 0.45, 0.05) } else if n == "quader" { (9.0, 0.30, 0.012) } else if n == "pflaster" { (9.0, 0.24, 0.015) }
+    else if n == "fachholz" { (7.0, 0.45, 0.008) } else if n == "felsstein" { (3.0, 0.40, 0.05) } else if n == "holzgrau" { (10.0, 0.55, 0.006) } else if n == "backstein" { (9.0, 0.8, 0.02) } else { (0.0, 0.0, 0.0) }
+}
+/// Regeln fuer Flotte und Bauten (wie Flotte.mat im Original)
+pub fn stoff_flotte(n: str, m_: Stoff) -> Stoff {
+    let m = m_
+    if n == "glas" { m.rau = 0.04
+        m.r = 0.00304
+        m.g = 0.00478
+        m.b = 0.00605 }
+    if n == "stahl" { m.umwelt = 0.9 }
+    let me: f64 = if n == "stahl" { 0.28 } else if n == "gold" { 0.22 } else if n == "chrom" { 0.10 } else if n == "aluminium" { 0.42 } else { 0.0 }
+    if me > 0.0 { m.metall = 1.0
+        m.rau = me
+        m.umwelt = 1.0 }
+    m.leucht = if n == "lichtblau" { 3.2 } else if n == "lichtrot" { 3.0 } else if n == "lichtgelb" { 2.2 } else if n == "neon" { 1.5 } else { m.leucht }
+    let (l, w, t) = oberfl(n)
+    m.lage = l
+    m.wdh = w
+    m.tief = t
+    if enthaelt(n, ["holz", "teak"]) { m.was |= 32 } else if enthaelt(n, ["stein", "beton", "kies", "rost"]) { m.was |= 64 }
+    if enthaelt(n, ["dach"]) || n.ends_with("schindel") { m.was |= 128 }
+    if n == "moosdach" { m.was |= 131072 }
+    if enthaelt(n, ["bruch", "fels", "quader"]) { m.was |= 256 }
+    if n == "lichtblau" { m.was |= 512 }
+    if n == "rumpf" || n == "hemd" { m.was |= 4096 }
+    if n == "plane" || n == "haar" || n == "segelblau" { m.was |= 8192 }
+    if n == "hose" { m.was |= 16384 }
+    m
+}
+/// Regeln fuer eigenes Boot und Figur (wie mat() in main.js)
+fn stoff_eigen(n: str, m_: Stoff) -> Stoff {
+    let m = m_
+    if n == "scheibe" || n == "brille_glas" { m.rau = 0.02
+        m.umwelt = 0.9
+        if n == "scheibe" { m.deck = 0.50 } }
+    if n == "rumpf_schwarz" || n == "konsole_schwarz" { m.rau = min(m.rau, 0.09) }
+    if enthaelt(n, ["leder", "stoff", "hemd", "jeans", "teppich", "matte", "huelle"]) {
+        m.rau = max(m.rau, 0.55)
+        m.was |= 1
+        if enthaelt(n, ["hemd", "jeans"]) { m.was |= 2 }
+        if enthaelt(n, ["hemd"]) { m.was |= 4
+            m.r *= 0.8
+            m.g *= 0.8
+            m.b *= 0.8 }
+    }
+    if beginnt(n, ["haut", "gesicht", "kopf_"]) { m.was |= 8 }
+    if n == "spiegel" { m.metall = 0.5
+        m.rau = 0.16
+        m.r = 0.62
+        m.g = 0.64
+        m.b = 0.66
+        m.umwelt = 0.75 }
+    if n == "kopf_nacken" { m.was |= 1024
+        m.r = 1.0
+        m.g = 1.0
+        m.b = 1.0 }
+    if beginnt(n, ["haar", "bart", "brauen", "wimpern"]) { m.was |= 16
+        m.rau = 0.85
+        m.umwelt = 0.3 }
+    if n == "iris" { m.was |= 2048 | 32768 }
+    if n == "kopf_gesicht" { m.was |= 2048 }
+    m
+}
+fn gruppe(n: str, art: u64, mobil: bool) -> u64 {
+    if art == 2 { return 0 }
+    if n == "scheibe" || n == "brille_glas" { return 3 }
+    let haar = mobil && beginnt(n, ["haar", "bart", "brauen"])
+    if beginnt(n, ["faden", "lederhaut", "iris", "wimpern", "mundh", "druck"]) || haar { return 2 }
+    if beginnt(n, ["leder_", "teppich"]) { return 1 }
+    0
+}
+
+/// art: 0 = eigenes Boot, 1 = Figur (Skelett), 2 = Flotte und Bauten
+pub fn glb_lies(d: [u8], art: u64, mobil: bool, mut st: Stoffe, mut geo: Geo) -> Modell fails { std.json.Bad } {
+    let laenge = std.bytes.load_u32_le(d, 12).to_u64()
+    let j = std.json.Value.parse_bytes(d[20..20 + laenge])?
+    let bin = 20 + laenge + 8
+    let aus = Modell { knoten: [], netze: [], gelenke: [], bind: [], clips: [], bilder: [] }
+    // Stoffe
+    let nr: Vec<u64> = []
+    let gr: Vec<u64> = []
+    if j.get_view("materials") is .Some(ms) { for i in 0..ms.len() { if ms.at_view(i) is .Some(m) {
+        let n = js(m, "name")
+        let s = Stoff {}
+        if m.get_view("pbrMetallicRoughness") is .Some(p) {
+            s.rau = jf(p, "roughnessFactor", 1.0)
+            s.metall = jf(p, "metallicFactor", 1.0)
+            if p.get_view("baseColorFactor") is .Some(c) { s.r = jat(c, 0)
+                s.g = jat(c, 1)
+                s.b = jat(c, 2)
+                s.deck = jat(c, 3) }
+        }
+        if m.get_view("extensions") is .Some(e) {
+            if e.get_view("KHR_materials_clearcoat") is .Some(c) { s.lack = jf(c, "clearcoatFactor", 0.0)
+                s.lackrau = jf(c, "clearcoatRoughnessFactor", 0.0) }
+            if e.get_view("KHR_materials_specular") is .Some(c) { s.spez = jf(c, "specularFactor", 1.0) }
+            if e.get_view("KHR_materials_sheen") is .Some(c) { s.samt = jf(c, "sheenRoughnessFactor", 0.0) }
+        }
+        let kurz = if n.ends_with(".001") { n[0..n.len() - 4].clone() } else { n.clone() }
+        s = if art == 2 { stoff_flotte(kurz, s) } else { stoff_eigen(kurz, s) }
+        let voll = if art == 2 { "f:$kurz" } else { "e:$kurz" }
+        nr.push(st.dazu(voll, s))
+        gr.push(gruppe(kurz, art, mobil))
+    } } }
+    // Netze: gleiche Gruppen hintereinander, dann ein Zeichenaufruf je Netz
+    if j.get_view("meshes") is .Some(ms) { for mi in 0..ms.len() { if ms.at_view(mi) is .Some(m) { if m.get_view("primitives") is .Some(ps) {
+        let netz = Netz { ab: [0; 5] }
+        for g in 0u64..4 {
+            netz.ab[g] = geo.i.len().to_u32()
+            for pi in 0..ps.len() { if ps.at_view(pi) is .Some(p) {
+                let mat = ju(p, "material", 0)
+                if gr[mat] != g { continue }
+                if p.get_view("attributes") is .Some(at) {
+                    let P = zugriff(j, bin, ju(at, "POSITION", 0))
+                    let N = zugriff(j, bin, ju(at, "NORMAL", 0))
+                    let basis = (geo.v.len() / geo.breite).to_u32()
+                    let stoffwort = nr[mat].to_u32() << 16
+                    geo.v.reserve(P.n * geo.breite)
+                    let haut = art == 1
+                    let Jo = if haut { zugriff(j, bin, ju(at, "JOINTS_0", 0)) } else { P }
+                    let We = if haut { zugriff(j, bin, ju(at, "WEIGHTS_0", 0)) } else { P }
+                    let hat_uv = at.get_view("TEXCOORD_0") is .Some(_)
+                    let hat_c = at.get_view("COLOR_0") is .Some(_)
+                    let Uv = zugriff(j, bin, ju(at, "TEXCOORD_0", 0))
+                    let Co = zugriff(j, bin, ju(at, "COLOR_0", 0))
+                    for i in 0..P.n {
+                        let a = P.ab + i * P.schritt
+                        geo.v.push(std.bytes.load_u32_le(d, a))
+                        geo.v.push(std.bytes.load_u32_le(d, a + 4))
+                        geo.v.push(std.bytes.load_u32_le(d, a + 8))
+                        let b = N.ab + i * N.schritt
+                        geo.v.push(i16wort(lf(d, b)) | (i16wort(lf(d, b + 4)) << 16))
+                        geo.v.push(i16wort(lf(d, b + 8)) | stoffwort)
+                        if haut {
+                            geo.v.push(std.bytes.load_u32_le(d, Jo.ab + i * Jo.schritt))
+                            let w = We.ab + i * We.schritt
+                            let g0 = (lf(d, w) * 255.0 + 0.5).to_u32()
+                            let g1 = (lf(d, w + 4) * 255.0 + 0.5).to_u32()
+                            let g2 = (lf(d, w + 8) * 255.0 + 0.5).to_u32()
+                            let g3 = (lf(d, w + 12) * 255.0 + 0.5).to_u32()
+                            // Summe genau 255, sonst wandern Punkte in der Ferne
+                            let rest_ = 255i32 - (g1 + g2 + g3).to_i32()
+                            let g0b = if rest_ < 0 { g0 } else { rest_.to_u32() }
+                            geo.v.push((g0b & 255) | (g1 << 8) | (g2 << 16) | (g3 << 24))
+                            if hat_uv { geo.v.push(std.bytes.load_u32_le(d, Uv.ab + i * Uv.schritt))
+                                geo.v.push(std.bytes.load_u32_le(d, Uv.ab + i * Uv.schritt + 4)) } else { geo.v.push(0)
+                                geo.v.push(0) }
+                            if hat_c { let c = Co.ab + i * Co.schritt
+                                let c0 = (std.bytes.load_u16_le(d, c) >> 8).to_u32()
+                                let c1 = (std.bytes.load_u16_le(d, c + 2) >> 8).to_u32()
+                                let c2 = (std.bytes.load_u16_le(d, c + 4) >> 8).to_u32()
+                                geo.v.push(c0 | (c1 << 8) | (c2 << 16) | 0xFF000000) } else { geo.v.push(0xFFFFFFFF) }
+                        }
+                    }
+                    let I = zugriff(j, bin, ju(p, "indices", 0))
+                    geo.i.reserve(I.n)
+                    if I.typ == 5123 { for i in 0..I.n { geo.i.push(basis + std.bytes.load_u16_le(d, I.ab + i * 2).to_u32()) } }
+                    else { for i in 0..I.n { geo.i.push(basis + std.bytes.load_u32_le(d, I.ab + i * 4)) } }
+                }
+            } }
+        }
+        netz.ab[4] = geo.i.len().to_u32()
+        aus.netze.push(netz)
+    } } } }
+    // Knoten
+    if j.get_view("nodes") is .Some(ns) {
+        for i in 0..ns.len() { if ns.at_view(i) is .Some(n) {
+            let k = Knoten { name: js(n, "name"), netz: ju(n, "mesh", 9999) }
+            if n.get_view("translation") is .Some(t) { k.t = v3(jat(t, 0), jat(t, 1), jat(t, 2)) }
+            if n.get_view("rotation") is .Some(t) { k.q = q4(jat(t, 0), jat(t, 1), jat(t, 2), jat(t, 3)) }
+            if n.get_view("scale") is .Some(t) { k.s = v3(jat(t, 0), jat(t, 1), jat(t, 2)) }
+            aus.knoten.push(move k)
+        } }
+        for i in 0..ns.len() { if ns.at_view(i) is .Some(n) { if n.get_view("children") is .Some(c) { for k in 0..c.len() { let q = jatu(c, k)
+            aus.knoten[q].eltern = i } } } }
+    }
+    // Skelett
+    if j.get_view("skins") is .Some(ss) { if ss.at_view(0) is .Some(s) {
+        if s.get_view("joints") is .Some(g) { for i in 0..g.len() { aus.gelenke.push(jatu(g, i)) } }
+        let z = zugriff(j, bin, ju(s, "inverseBindMatrices", 0))
+        for i in 0..z.n { let m = m4id()
+            for k in 0u64..16 { m.m[k] = lf(d, z.ab + i * 64 + k * 4).to_f64() }
+            aus.bind.push(m) }
+    } }
+    if j.get_view("animations") is .Some(as_) { for ai in 0..as_.len() { if as_.at_view(ai) is .Some(a) {
+        let c = Clip { name: js(a, "name"), dauer: 0.0, spuren: [] }
+        if a.get_view("channels") is .Some(ch) { if a.get_view("samplers") is .Some(sa) { for ci in 0..ch.len() { if ch.at_view(ci) is .Some(k) { if k.get_view("target") is .Some(ziel) { if sa.at_view(ju(k, "sampler", 0)) is .Some(s) {
+            let pfad = js(ziel, "path")
+            let was: u64 = if pfad == "translation" { 0 } else if pfad == "rotation" { 1 } else { 2 }
+            let zi = zugriff(j, bin, ju(s, "input", 0))
+            let zo = zugriff(j, bin, ju(s, "output", 0))
+            let sp = Spur { knoten: ju(ziel, "node", 0), was, stufe: js(s, "interpolation") == "STEP", zeit: [], wert: [] }
+            for i in 0..zi.n { let t = lf(d, zi.ab + i * 4)
+                sp.zeit.push(t)
+                c.dauer = max(c.dauer, t.to_f64()) }
+            let nk: u64 = if was == 1 { 4 } else { 3 }
+            for i in 0..zo.n * nk { sp.wert.push(lf(d, zo.ab + i * 4)) }
+            c.spuren.push(move sp)
+        } } } } } }
+        aus.clips.push(move c)
+    } } }
+    if j.get_view("images") is .Some(im) { for i in 0..im.len() { if im.at_view(i) is .Some(b) { if j.get_view("bufferViews") is .Some(bv) { if bv.at_view(ju(b, "bufferView", 0)) is .Some(v) {
+        aus.bilder.push((bin + ju(v, "byteOffset", 0), ju(v, "byteLength", 0))) } } } } }
+    aus
+}

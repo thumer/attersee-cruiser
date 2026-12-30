@@ -1,0 +1,227 @@
+// Atti, das Seeungeheuer: Koerper als bewegter Schlauch entlang der Spur, Kopf als festes Netz
+namespace cruiser
+
+const RINGE: u64 = 72
+const ECKEN: u64 = 12
+pub struct Atti { da: bool = false, x: f64 = 0.0, z: f64 = 0.0, th: f64 = 0.0, t: f64 = 0.0, hp: f64 = 5.0, auf: f64 = -5.0, biss: f64 = 0.0, warte: f64 = 130.0, spur: Vec<(f64, f64)>, kopf: V3 = V3 {}, kq: Q = Q {},
+    vb: u32 = 0, vao: u32 = 0, n: u32 = 0, kn: Netzpuffer = Netzpuffer {}, stoff: u64 = 0, d: Vec<u32> }
+pub fn atti_neu() -> Atti { Atti { spur: [], d: [] } }
+/// neuer Durchgang mit denselben Puffern
+pub fn Atti.frisch(a: Atti) -> Atti { Atti { spur: [], d: [], vb: a.vb, vao: a.vao, n: a.n, kn: Netzpuffer { vao: a.kn.vao, vb: a.kn.vb, ib: a.kn.ib, n: a.kn.n }, stoff: a.stoff } }
+fn wort_n(n: V3) -> u32 { i16wort(n.x.to_f32()) | (i16wort(n.y.to_f32()) << 16) }
+/// Punkte ab Nummer ab mit M verschieben, drehen, strecken
+pub fn Geo.wandle(mut g: Geo, ab: u64, M: M4) {
+    let nm = M.umkehr()
+    for i in ab..g.v.len() / g.breite { let k = i * g.breite
+        let p = M.punkt(v3(std.f32.from_bits(g.v[k]).to_f64(), std.f32.from_bits(g.v[k + 1]).to_f64(), std.f32.from_bits(g.v[k + 2]).to_f64()))
+        let a = g.v[k + 3]
+        let c = g.v[k + 4]
+        let n = v3(i16zahl(a & 65535), i16zahl(a >> 16), i16zahl(c & 65535))
+        // Normalen mit der umgekehrten, gestuerzten Matrix
+        let q = v3(nm.m[0] * n.x + nm.m[1] * n.y + nm.m[2] * n.z, nm.m[4] * n.x + nm.m[5] * n.y + nm.m[6] * n.z, nm.m[8] * n.x + nm.m[9] * n.y + nm.m[10] * n.z).norm()
+        g.v[k] = p.x.to_f32().to_bits()
+        g.v[k + 1] = p.y.to_f32().to_bits()
+        g.v[k + 2] = p.z.to_f32().to_bits()
+        g.v[k + 3] = wort_n(q)
+        g.v[k + 4] = i16wort(q.z.to_f32()) | (c & 0xFFFF0000) }
+}
+fn i16zahl(w: u32) -> f64 { let x = w.to_f64()
+    (if x > 32767.0 { x - 65536.0 } else { x }) / 32767.0 }
+/// Kugel, Radius 1
+pub fn Geo.kugel(mut g: Geo, seg: u64, hoch: u64, stoff: u64) { let p: Vec<(f64, f64)> = []
+    for j in 0..hoch + 1 { let w = PI * j.to_f64() / hoch.to_f64()
+        p.push((sin(w), -cos(w))) }
+    g.drehkoerper(p, seg, stoff) }
+fn fk(u: f64, v: f64) -> V3 { let w = PI * v
+    let q = v3(-cos(u * ZPI) * sin(w), cos(w), sin(u * ZPI) * sin(w))
+    let k = max(0.0, q.x)
+    v3(q.x * (if q.x > 0.0 { 2.1 } else { 1.1 }), q.y * (0.85 - 0.35 * k) + (if q.x > 0.1 && q.y > 0.0 { 0.10 * sin(q.x * 3.0) } else { 0.0 }), q.z * (0.95 - 0.35 * k)) }
+pub fn Atti.baue(mut a: Atti, mut st: Stoffe) needs { G } {
+    let gruen = st.dazu("atti", Stoff { r: 0.035, g: 0.16, b: 0.10, rau: 0.28 })
+    let auge = st.dazu("attiauge", Stoff { r: 1.0, g: 0.434, b: 0.0, rau: 0.1, leucht: 1.2 })
+    let schwarz = st.dazu("attipup", Stoff { r: 0.0, g: 0.0, b: 0.0, rau: 0.1 })
+    let zahn = st.dazu("attizahn", Stoff { r: 0.8, g: 0.78, b: 0.66, rau: 0.3 })
+    a.stoff = gruen
+    let g = Geo { v: [], i: [], breite: 5 }
+    // Kopf: verformte Kugel, Normalen aus den Nachbarn
+    let sg: u64 = 28
+    let hg: u64 = 18
+    for j in 0..hg + 1 { for i in 0..sg + 1 { let u = i.to_f64() / sg.to_f64()
+        let v = klemm(j.to_f64() / hg.to_f64(), 0.002, 0.998)
+        let n = fk(u + 0.004, v).minus(fk(u - 0.004, v)).kreuz(fk(u, min(0.9995, v + 0.004)).minus(fk(u, max(0.0005, v - 0.004)))).norm()
+        let p = fk(u, v)
+        if n.dot(p) < 0.0 { n = n.mal(-1.0) }
+        g.punkt7(p, n, gruen, 0.0, 0.0) } }
+    let S = (sg + 1).to_u32()
+    for j in 0..hg.to_u32() { for i in 0..sg.to_u32() { let k = j * S + i
+        for q in [k, k + S, k + 1, k + 1, k + S, k + S + 1] { g.i.push(q) } } }
+    // Maul: halber Ring, gestreckt
+    let ab = g.v.len() / 5
+    for i in 0u64..21 { let w = i.to_f64() / 20.0 * PI
+        for k in 0u64..7 { let q = k.to_f64() / 6.0 * ZPI
+            let r = 0.62 + 0.06 * cos(q)
+            // im Bogen liegen x = cos, y = sin; gedreht zeigt der Bogen nach vorne (+x)
+            let m = v3(sin(w) * r * 1.9 + 0.75, -0.06 * sin(q) - 0.22, cos(w) * r)
+            let n = v3(sin(w) * cos(q), -sin(q), cos(w) * cos(q)).norm()
+            g.punkt7(m, n, schwarz, 0.0, 0.0) } }
+    for i in 0u64..20 { for k in 0u64..6 { let q = (ab + i * 7 + k).to_u32()
+        for x in [q, q + 7, q + 1, q + 1, q + 7, q + 8] { g.i.push(x) } } }
+    let kegel_: [(f64, f64); 2] = [(1.0, -0.5), (0.0001, 0.5)]
+    for sd in [-1.0f64, 1.0] {
+        let e = g.v.len() / 5
+        g.kugel(14, 10, auge)
+        g.wandle(e, m4trs(v3(0.45, 0.62, sd * 0.52), Q {}, v3(0.26, 0.26, 0.26)))
+        let p = g.v.len() / 5
+        g.kugel(10, 8, schwarz)
+        g.wandle(p, m4trs(v3(0.62, 0.66, sd * 0.62), Q {}, v3(0.14 * 0.7, 0.14 * 1.4, 0.14 * 0.7)))
+        let h = g.v.len() / 5
+        g.drehkoerper(kegel_, 8, schwarz)
+        g.wandle(h, m4trs(v3(-0.45, 1.05, sd * 0.45), qxyz(sd * 0.35, 0.0, 0.5), v3(0.13, 0.8, 0.13)))
+        for i in 0u64..9 { let w = i.to_f64() / 8.0 * 1.3
+            let z = g.v.len() / 5
+            g.drehkoerper(kegel_, 6, zahn)
+            g.wandle(z, m4trs(v3(0.75 + 1.18 * cos(w), -0.33, sd * 0.62 * sin(w + 0.05)), qx(PI), v3(0.07, 0.28, 0.07))) }
+    }
+    a.kn = netzpuffer(g)
+    // Koerper
+    let ix: Vec<u32> = []
+    let K = (ECKEN + 1).to_u32()
+    for i in 0..RINGE.to_u32() { for j in 0..ECKEN.to_u32() { let k = i * K + j
+        for q in [k, k + 1, k + K, k + 1, k + K + 1, k + K] { ix.push(q) } } }
+    a.vb = G.puffer_leer(PUF, ((RINGE + 1) * (ECKEN + 1) * 20).to_u32(), LEB)
+    let ib = G.puffer_u(IDX, ix, FEST)
+    a.vao = G.vao()
+    G.attr(0, a.vb, 3, F32, 0, 0, 20, 0, 0)
+    G.attr(1, a.vb, 4, I16, 0, 1, 20, 12, 0)
+    G.index(ib)
+    G.vao_an(0)
+    a.n = ix.len().to_u32()
+}
+fn Atti.bei(a: Atti, i: f64) -> (f64, f64) { let n = a.spur.len()
+    if n == 0 { return (a.x, a.z) }
+    let q = klemm(i, 0.0, max(0.0, n.to_f64() - 1.001))
+    let j = q.to_u64()
+    let u = q - j.to_f64()
+    let (x, z) = a.spur[j]
+    let (x1, z1) = a.spur[if j + 1 < n { j + 1 } else { j }]
+    (x + (x1 - x) * u, z + (z1 - z) * u) }
+/// Buckel wandern den Ruecken entlang
+fn buckel(i: f64, t: f64) -> f64 { if i < 7.0 { 2.9 - 0.05 * i * i } else { 1.5 * sin(i * 0.42 - t * 2.2) - 0.45 } }
+fn Spiel.atti_kommt(mut s: Spiel) needs { W, Ton } {
+    let (da, x, z) = s.platz(75.0, -14.0)
+    if !da { return }
+    let a = s.gta.atti.frisch()
+    a.da = true
+    a.x = x
+    a.z = z
+    a.auf = -5.0
+    a.warte = 170.0 + zz() * 120.0
+    s.gta.atti = move a
+    s.klang(13, x, z, 2.5)
+    s.gross("Atti ist aufgetaucht", "Das Ungeheuer vom Attersee hat Hunger.", 3.2, "gruen") }
+pub fn Spiel.atti_schritt(mut s: Spiel, dt: f64) needs { G, W, Ton } {
+    if !s.gta.atti.da { s.gta.atti.warte -= dt
+        if s.gta.atti.warte < 0.0 && !s.gta.sz.da && !s.gta.tot { s.gta.atti.warte = 30.0
+            s.atti_kommt() }
+        return }
+    s.gta.atti.t += dt
+    let t = s.gta.atti.t
+    let besiegt = s.gta.atti.hp <= 0.0
+    let geht = t > 48.0 || besiegt
+    s.gta.atti.auf += ((if geht { -5.5 } else { 0.0 }) - s.gta.atti.auf) * min(1.0, dt * (if geht { 1.1 } else { 1.6 }))
+    if geht && s.gta.atti.auf < -5.0 { s.gta.atti.da = false
+        if besiegt { s.euro(2500.0, "Atti verjagt! Unterach jubelt.") } else { s.melde("Atti ist satt und taucht ab.") }
+        return }
+    let ax = s.gta.atti.x
+    let az = s.gta.atti.z
+    let opfer = NIX
+    let bd: f64 = 1e9
+    for i in s.gta.boote { let b = s.flotte.liste[i]
+        if b.sinkt > 0.0 || b.weg || i == s.gta.eigen { continue }
+        let d = hypot(b.x - ax, b.z - az)
+        if d < bd { bd = d
+            opfer = i } }
+    let (px, pz) = s.ich()
+    let dp = hypot(px - ax, pz - az)
+    let jagt = rest(t, 14.0) > 6.0 || opfer == NIX
+    let tx = if jagt { px } else { s.flotte.liste[opfer].x }
+    let tz = if jagt { pz } else { s.flotte.liste[opfer].z }
+    let will = atan2(-(tz - az), tx - ax)
+    s.gta.atti.th += klemm(wdiff(will - s.gta.atti.th), -1.0, 1.0) * dt * 1.15
+    let v: f64 = if dp < 9.0 && jagt { 7.0 } else { 13.0 }
+    let nx = ax + cos(s.gta.atti.th) * v * dt
+    let nz = az - sin(s.gta.atti.th) * v * dt
+    if s.welt.hoehe(nx, nz) < -4.0 { s.gta.atti.x = nx
+        s.gta.atti.z = nz } else { s.gta.atti.th += dt * 2.5 }
+    let neu = true
+    if s.gta.atti.spur.len() > 0 { let (x, z) = s.gta.atti.spur[0]
+        neu = hypot(x - s.gta.atti.x, z - s.gta.atti.z) > 0.5 }
+    if neu { let p = (s.gta.atti.x, s.gta.atti.z)
+        let n = s.gta.atti.spur.len()
+        if n < 64 { s.gta.atti.spur.push(p)
+            n += 1 }
+        let j = n - 1
+        while j > 0 { s.gta.atti.spur[j] = s.gta.atti.spur[j - 1]
+            j -= 1 }
+        s.gta.atti.spur[0] = p }
+    if opfer != NIX && bd < 5.0 && s.flotte.liste[opfer].gebissen <= s.gta.t { s.flotte.liste[opfer].gebissen = s.gta.t + 9.0
+        s.klang(13, ax, az, 1.6)
+        s.melde("Atti frisst ${TYP[s.flotte.liste[opfer].typ].name}!")
+        s.flotte.liste[opfer].letzt_ich = -99.0
+        s.explodiere(opfer, false) }
+    if dp < 6.5 && s.f.modus == 0 && s.gta.atti.biss <= s.gta.t && !s.gta.sz.da { s.gta.atti.biss = s.gta.t + 4.0
+        s.klang(13, ax, az, 1.8)
+        s.b.vy = 9.5
+        s.b.luft = 0.01
+        s.b.y += 0.3
+        s.b.r += zm() * 3.0
+        s.schaden(0.14, ax, az)
+        s.verletzt(14.0, "Atti hat dich zum Fressen gern.") }
+    let (kx, kz) = s.gta.atti.bei(0.0)
+    s.gta.atti.kopf = v3(kx, buckel(0.0, s.gta.t) + s.gta.atti.auf + 0.35, kz)
+    s.gta.atti.kq = qyzx(0.0, s.gta.atti.th, -0.12 + 0.12 * sin(s.gta.t * 2.4))
+    if zz() < dt * 22.0 { let (x, z) = s.gta.atti.bei(zz() * 50.0)
+        s.fx.neu(Teil { a: WASSER, x, y: 0.2, z, vx: zm() * 2.0, vy: 1.0 + zz() * 2.0, vz: zm() * 2.0, gr: 0.3, L: 0.7, bis: 0.8, sw: 6.0 }) }
+}
+/// Schlauch fuer dieses Bild rechnen, Orte relativ zu R
+pub fn Atti.lade(mut a: Atti, R: V3, t: f64) needs { G } {
+    if !a.da { return }
+    let P: Vec<V3> = []
+    for i in 0..RINGE + 1 { let q = i.to_f64() / RINGE.to_f64() * 62.0
+        let (x, z) = a.bei(q)
+        let (x1, z1) = a.bei(q + 0.6)
+        let dx = x1 - x
+        let dz = z1 - z
+        let L = max(1e-6, hypot(dx, dz))
+        let y = buckel(q, t) + a.auf
+        let r = (0.62 + 0.35 * sin(min(1.0, q / 18.0) * PI * 0.5)) * pow(max(0.0, 1.0 - max(0.0, (q - 40.0) / 23.0)), 0.8)
+        for j in 0..ECKEN + 1 { let w = j.to_f64() / ECKEN.to_f64() * ZPI
+            let c = cos(w) * r
+            let h = sin(w) * r * (1.0 + (if sin(w) > 0.9 { 0.45 * abs(sin(q * 2.4)) } else { 0.0 }))
+            P.push(v3(x - dz / L * c - R.x, y + h - R.y, z + dx / L * c - R.z)) } }
+    a.d.truncate(0)
+    let K = ECKEN + 1
+    for i in 0..RINGE + 1 { for j in 0..K { let k = i * K + j
+        let l = P[if i == 0 { k } else { k - K }].minus(P[if i == RINGE { k } else { k + K }])
+        let q = P[i * K + (j + 1) % ECKEN].minus(P[i * K + (j + ECKEN - 1) % ECKEN])
+        let n = l.kreuz(q).norm()
+        let m = P[i * K].zu(P[i * K + ECKEN / 2], 0.5)
+        if n.dot(P[k].minus(m)) < 0.0 { n = n.mal(-1.0) }
+        a.d.push(P[k].x.to_f32().to_bits())
+        a.d.push(P[k].y.to_f32().to_bits())
+        a.d.push(P[k].z.to_f32().to_bits())
+        a.d.push(wort_n(n))
+        a.d.push(i16wort(n.z.to_f32()) | (a.stoff.to_u32() << 16)) } }
+    G.puffer_teil_u(PUF, a.vb, 0, a.d)
+}
+/// p, l: Programm der Einzelteile (TEIL) und sein uBoot
+pub fn Atti.zeichne(a: Atti, p: u32, l: i32, R: V3) needs { G } {
+    if !a.da { return }
+    G.nutze(p)
+    G.m4(l, m4id().f32())
+    G.vao_an(a.vao)
+    G.elemente(DREI, a.n, U32, 0)
+    G.m4(l, m4tq(a.kopf.minus(R), a.kq).f32())
+    G.vao_an(a.kn.vao)
+    G.elemente(DREI, a.kn.n, U32, 0)
+}

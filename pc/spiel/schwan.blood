@@ -1,0 +1,129 @@
+// Schwanenfamilie vor dem Badeplatz: Mutter voraus, fuenf Junge dahinter, der Vater als Letzter. Weicht Booten aus, gruendelt, schaut herum
+namespace cruiser
+
+const SCHWAENE: u64 = 7
+/// art: 0 Altvogel, 1 Junges
+@derive(Copy)
+pub struct Vogel { art: u64 = 0, x: f64 = 0.0, z: f64 = 0.0, th: f64 = 0.0, v: f64 = 0.0, g: f64 = 1.0, p: f64 = 0.0, tritt: f64 = 0.0, tauch: f64 = -1.0, warte: f64 = 6.0, blick: f64 = 0.0, ziel: f64 = 0.0, um: f64 = 0.0, roll: f64 = 0.0 }
+pub struct Schwaene { d: Vec<Vogel>, leib: u64 = NIX, hals: u64 = NIX, kopf: u64 = NIX, fuss: u64 = NIX, jung: u64 = NIX, jkopf: u64 = NIX, tauch: [u64; 16] = [NIX; 16], weg: f64 = 0.0 }
+
+/// Runde vor der Kiesbucht: am Ufer entlang und weiter draussen zurueck
+fn schwan_weg(s: f64) -> (f64, f64) {
+    let a = 13.0 * cos(s) + 2.0 * sin(s * 2.0 + 1.0)
+    let q = 11.6 + 3.6 * sin(s) + 0.7 * sin(s * 3.0)
+    (-2811.0 - 0.4216 * a - 0.9068 * q, 3362.0 + 0.9068 * a - 0.4216 * q)
+}
+pub fn schwaene_neu() -> Schwaene {
+    let s = Schwaene { d: [] }
+    let r = zufall(77)
+    for i in 0u64..SCHWAENE { let (x, z) = schwan_weg(0.62 - 0.075 * i.to_f64())
+        let alt = i == 0 || i == SCHWAENE - 1
+        s.d.push(Vogel { art: if alt { 0 } else { 1 }, x: x + (r.neu() - 0.5) * 0.5, z: z + (r.neu() - 0.5) * 0.5, th: 2.0, g: if i == 0 { 0.93 } else if alt { 1.03 } else { 0.90 + 0.18 * r.neu() }, p: r.neu() * 40.0, warte: 5.0 + r.neu() * 16.0 }) }
+    s.weg = 0.70
+    s
+}
+pub fn Schwaene.name(mut s: Schwaene, n: str, k: u64) {
+    if n == "schwan_leib" { s.leib = k } else if n == "schwan_hals" { s.hals = k } else if n == "schwan_kopf" { s.kopf = k } else if n == "schwan_fuss" { s.fuss = k } else if n == "kueken" { s.jung = k } else if n == "kueken_kopf" { s.jkopf = k }
+    else { for i in 0u64..16 { if n == "schwan_t${i}" { s.tauch[i] = k } } }
+}
+fn winkel(a: f64) -> f64 { atan2(sin(a), cos(a)) }
+/// ein Schritt: jeder folgt seinem Vordermann, alle meiden das Boot und einander
+fn Spiel.schwan_schritt(mut s: Spiel, dt: f64) {
+    let T = s.T
+    let n = s.flotte.sw.d.len()
+    // die Runde laeuft nur weiter, solange die Mutter nachkommt
+    let (gx, gz) = schwan_weg(s.flotte.sw.weg)
+    let m0 = s.flotte.sw.d[0]
+    if hypot(gx - m0.x, gz - m0.z) < 2.2 { s.flotte.sw.weg += dt * 0.034 }
+    for i in 0u64..n {
+        let b = s.flotte.sw.d[i]
+        let tx = gx
+        let tz = gz
+        let soll: f64 = 0.0
+        if i > 0 { let a = s.flotte.sw.d[i - 1]
+            let ab: f64 = if a.art == 0 { 0.95 } else if b.art == 0 { 1.15 } else { 0.50 }
+            let se = 0.24 * sin(T * 0.13 + b.p)
+            tx = a.x - cos(a.th) * ab - sin(a.th) * se
+            tz = a.z + sin(a.th) * ab - cos(a.th) * se }
+        let dx = tx - b.x
+        let dz = tz - b.z
+        let d = hypot(dx, dz)
+        soll = min(0.62, d * (if i == 0 { 0.22 } else { 0.75 }))
+        let hx = dx / max(d, 0.01)
+        let hz = dz / max(d, 0.01)
+        // Boot des Spielers: rechtzeitig und zuegig ausweichen
+        let ex = b.x - s.b.x
+        let ez = b.z - s.b.z
+        let e = hypot(ex, ez)
+        let nah = max(0.0, 1.0 - (e - 3.2) / 5.5)
+        if nah > 0.0 { let w = min(nah * 2.4, 3.0)
+            hx += ex / max(e, 0.1) * w
+            hz += ez / max(e, 0.1) * w
+            soll = max(soll, min(1.5, nah * 1.9)) }
+        for j in 0u64..n { if j != i { let c = s.flotte.sw.d[j]
+            let qx = b.x - c.x
+            let qz_ = b.z - c.z
+            let q = hypot(qx, qz_)
+            let r: f64 = if b.art == 0 || c.art == 0 { 0.72 } else { 0.40 }
+            if q < r { let w = (r - q) / r * 2.2
+                hx += qx / max(q, 0.02) * w
+                hz += qz_ / max(q, 0.02) * w } } }
+        // Gruendeln: Altvogel steckt fuer ein paar Sekunden den Hals ins Wasser
+        b.warte -= dt
+        if b.tauch >= 0.0 { b.tauch += dt
+            soll *= 0.15
+            if b.tauch > 7.0 || nah > 0.1 && b.tauch < 5.4 { if b.tauch > 7.0 { b.tauch = -1.0
+                    b.warte = 12.0 + 20.0 * s.flotte.rnd.neu() } else { b.tauch = 5.4 } } }
+        else if b.art == 0 && b.warte < 0.0 && nah == 0.0 { if abs(b.blick) < 0.06 { b.tauch = 0.0 } }
+        // Kopf: ruhig, dann ein rascher Blick zur Seite
+        b.um -= dt
+        if b.um < 0.0 { b.um = 1.4 + 3.6 * s.flotte.rnd.neu()
+            b.ziel = (s.flotte.rnd.neu() - 0.5) * (if s.flotte.rnd.neu() < 0.4 { 1.9 } else { 0.5 }) }
+        if b.art == 0 && (b.warte < 1.2 || b.tauch >= 0.0) { b.ziel = 0.0 }
+        b.blick += (b.ziel - b.blick) * (1.0 - exp(-dt * 4.5))
+        if soll > 0.06 { let dr = winkel(atan2(-hz, hx) - b.th)
+            let g = max(-1.1, min(1.1, dr * 1.6)) * min(1.0, 0.35 + b.v * 2.0)
+            b.th += g * dt
+            b.roll += (g * 0.05 - b.roll) * (1.0 - exp(-dt * 3.0))
+            soll *= max(0.25, cos(min(1.5, abs(dr)))) }
+        b.v += (soll - b.v) * (1.0 - exp(-dt * 1.3))
+        let X = b.x + cos(b.th) * b.v * dt
+        let Z = b.z - sin(b.th) * b.v * dt
+        if s.welt.hoehe(X, Z) < -0.12 { b.x = X
+            b.z = Z } else { b.v *= 0.9 }
+        b.tritt += dt * (1.1 + b.v * 9.0) * (if b.art == 0 { 1.0 } else { 1.8 }) * min(1.0, b.v * 6.0)
+        s.flotte.sw.d[i] = b
+    }
+}
+fn Spiel.schwaene(mut s: Spiel, dt: f64) {
+    let C = s.kam.ort
+    let weit = hypot(-2819.0 - C.x, 3358.0 - C.z)
+    if weit > 700.0 || s.flotte.sw.leib == NIX { return }
+    s.schwan_schritt(min(dt, 0.1))
+    let T = s.T
+    for i in 0u64..s.flotte.sw.d.len() {
+        let b = s.flotte.sw.d[i]
+        let sw_leib = if b.art == 0 { s.flotte.sw.leib } else { s.flotte.sw.jung }
+        let lang: f64 = if b.art == 0 { 0.30 } else { 0.13 }
+        // Lage aus der Welle unter Brust, Schwanz und den Seiten
+        let c = cos(b.th)
+        let q = sin(b.th)
+        let h0 = s.see.hoehe(b.x + c * lang, b.z - q * lang, T)
+        let h1 = s.see.hoehe(b.x - c * lang, b.z + q * lang, T)
+        let h2 = s.see.hoehe(b.x + q * lang * 0.6, b.z + c * lang * 0.6, T)
+        let h3 = s.see.hoehe(b.x - q * lang * 0.6, b.z - c * lang * 0.6, T)
+        let schub = 0.012 * sin(b.tritt * 2.0) * min(1.0, b.v * 3.0)
+        let tief = if b.tauch >= 0.0 { sm(0.0, 1.8, b.tauch) * (1.0 - sm(5.4, 7.0, b.tauch)) } else { 0.0 }
+        let M = boot_m(b.x, (h0 + h1) * 0.5 + 0.004 * sin(T * 1.7 + b.p), b.z, b.th, atan2(h0 - h1, 2.0 * lang) * 0.8 + schub - 0.09 * tief, atan2(h2 - h3, 1.2 * lang) * 0.6 + b.roll + 0.015 * sin(T * 1.3 + b.p), b.g)
+        s.flotte.dazu1(sw_leib, M)
+        if b.art == 0 {
+            if tief > 0.02 { let k = min(15.0, tief * 16.0).to_u64()
+                s.flotte.dazu1(s.flotte.sw.tauch[k], M.mal(m4trs(V3 {}, qy(0.05 * sin(T * 1.9 + b.p) * tief), v3(1.0, 1.0, 1.0)))) }
+            else { s.flotte.dazu1(s.flotte.sw.hals, M)
+                s.flotte.dazu1(s.flotte.sw.kopf, M.mal(m4tq(v3(0.302, 0.0, 0.0), qy(b.blick)))) }
+            for se in [-1.0f64, 1.0f64] { let w = b.tritt + (if se > 0.0 { PI } else { 0.0 })
+                let vor = cos(w) > 0.0
+                s.flotte.dazu1(s.flotte.sw.fuss, M.mal(m4trs(v3(-0.10, -0.045, 0.085 * se), qz(0.62 * sin(w) - 0.25), v3(1.0, 1.0, if vor { mix(1.0, 0.42, cos(w)) } else { 1.0 })))) } }
+        else { s.flotte.dazu1(s.flotte.sw.jkopf, M.mal(m4tq(v3(0.161, 0.0, 0.0), qyzx(0.0, b.blick * 0.8, 0.05 * sin(T * 2.3 + b.p))))) }
+    }
+}

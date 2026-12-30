@@ -1,0 +1,455 @@
+// Spielzustand, Laden, Bildtakt. Der Browser ruft die e_-Funktionen (siehe app/wirt.js).
+namespace cruiser
+
+/// Einstellungen, werden gemerkt
+pub struct Einst { zeit: f64 = 14.6, wolke: f64 = 0.55, wind: f64 = 0.5, regen: f64 = 0.0, plane: bool = false, fender: bool = false, bimini: bool = false, motor: u64 = 1, ton: bool = true, lauf: bool = false }
+/// eigenes Boot (oder gekapertes im GTA-Modus)
+@derive(Copy)
+pub struct Boot { x: f64 = 0.0, z: f64 = 0.0, y: f64 = 0.0, th: f64 = 0.0, U: f64 = 0.0, q: f64 = 0.0, r: f64 = 0.0, vy: f64 = 0.0, nick: f64 = 0.0, roll: f64 = 0.0, gas: f64 = 0.0, ruder: f64 = 0.0, akku: f64 = 1.0, P: f64 = 0.0,
+    turbo: f64 = 1.0, tu: bool = false, L: f64 = 6.1, B: f64 = 2.12, hp: f64 = 1.0, luft: f64 = 0.0, typ: u64 = 0, weg: bool = false, ok: [f64; 3] = [0.0; 3], ok_da: bool = false,
+    beule: [f64; 4] = [0.0; 4], russ: f64 = 0.0, brand: f64 = 0.0, rumpf: f64 = -2.0, plane: f64 = -2.0, ark: bool = false, ark_v: f64 = 20.0, wendig: f64 = 1.0 }
+/// Figur ausserhalb des Boots. modus: 0 Boot, 1 gehen, 2 schwimmen, 3 Szene
+pub struct Fuss { modus: u64 = 0, x: f64 = 0.0, z: f64 = 0.0, y: f64 = 0.0, th: f64 = 0.0, v: f64 = 0.0, dreh: f64 = 0.0, renn: bool = false }
+
+pub struct Spiel { mobil: bool, flags: u64 = 0, T: f64 = 0.0, da: [u8; 64] = [0; 64], offen: u64 = 0, geladen: u64 = 0, gesamt: u64 = 0, bereit: bool = false, ufer_bild: [u32; 4] = [0; 4], ufer_json: str = "", baeume: Vec<u8>, warte: u64 = 0,
+    e: Einst = Einst {}, b: Boot = Boot {}, f: Fuss = Fuss {}, kam: Kamera = Kamera {},
+    himmel: Himmel, see: See, welt: Welt, eigen: Eigen, bild: Bild, st: Stoffe, sz: Szene, schaum: u32 = 0, wolken: u32 = 0, wetter_neu: bool = true, wetter_k: u64 = 0, test_kam: [f64; 7] = [0.0; 7],
+    flotte: Flotte, fx: Fx, corona: Corona, gang: Gang, gta: Gta, gast_raus: (Mensch, f64, f64), k: Sicht = Sicht {}, menu: Menu = Menu {}, hilfe: Hilfe = Hilfe {}, hand: Hand = Hand {}, tasten: [bool; 10] = [false; 10], wecker: Vec<Wecker>, orte: Vec<Startort>,
+    uhr: f64 = 0.0, meld_bis: f64 = 0.0, rep_t: f64 = 0.0, anprall_t: f64 = -9.0, schlepp: bool = false, panel: bool = false, neu_da: bool = false, karte_b: u32 = 0, karte_c: u32 = 0, hud: f64 = 0.0, clip_t: f64 = 0.0, nass: f64 = 0.0, cw: f64 = 1.0, ch: f64 = 1.0 }
+
+fn Spiel.fordere(mut s: Spiel, url: str, nr: u32) needs { W } { W.lade(url, nr)
+    s.offen += 1
+    s.gesamt += 1 }
+fn Spiel.fordere_bild(mut s: Spiel, url: str, nr: u32, kippen: u32) needs { W } { W.lade_bild(url, nr, kippen, 0)
+    s.offen += 1
+    s.gesamt += 1 }
+
+@export("e_start")
+pub fn e_start(merk: [u8], mobil_: u32, w: u32, h: u32, flags: u32, x: f64, z: f64, th: f64) -> u64 needs { G, W, Z, Ton } {
+    let mobil = mobil_ == 1
+    let s = Spiel { mobil, flags: flags.to_u64(), baeume: [], himmel: himmel_neu(), see: see_neu(mobil), welt: welt_neu(mobil), eigen: eigen_neu(mobil), bild: bild_neu(mobil), st: stoffe_neu(), sz: szene_neu(),
+        flotte: flotte_neu(mobil), fx: fx_neu(mobil), corona: corona_neu(), gang: gang_neu(modell_leer()), gta: gta_neu(), gast_raus: (Mensch {}, 0.0, 0.0), wecker: [], orte: [] }
+    s.lies_einst(merk)
+    s.himmel.verdrahte()
+    s.see.verdrahte()
+    s.welt.verdrahte()
+    s.eigen.verdrahte()
+    s.bild.verdrahte()
+    s.flotte.verdrahte()
+    s.fx.verdrahte()
+    s.gta.verdrahte()
+    s.bild.groesse(w, h)
+    G.an(TTEST)
+    G.tiefenfunk(0x0203)
+    s.b.x = if x == x { x } else { BAR_X + 59.0 }
+    s.b.z = if z == z { z } else { BAR_Z + 81.0 }
+    s.b.th = if th == th { th } else { 2.34 }
+    let pc = if mobil { "" } else { "_pc" }
+    s.fordere_bild("data/sky_wolken.jpg", 1, 1)
+    s.fordere_bild("data/schaum.webp", 2, 1)
+    s.fordere_bild(if mobil { "data/height.png" } else { "data/height10.png" }, 3, 0)
+    s.fordere_bild("data/ufer_h.webp", 4, 0)
+    s.fordere("data/ufer_h.json", 5)
+    s.fordere_bild(if mobil { "data/ortho_4k.jpg" } else { "data/ortho_8k.jpg" }, 6, 1)
+    s.fordere("data/world.json", 7)
+    s.fordere("data/ufer/liste.json", 8)
+    s.fordere_bild("data/ober.webp", 9, 0)
+    s.fordere_bild("data/baum_f$pc.webp", 10, 1)
+    s.fordere_bild("data/baum_n$pc.webp", 11, 1)
+    s.fordere("data/trees.bin", 12)
+    s.fordere("data/trees_art.bin", 13)
+    s.fordere(if mobil { "assets/boat_m.glb" } else { "assets/boat.glb" }, 20)
+    s.fordere("assets/figur.glb", 21)
+    s.fordere("assets/orte.glb", 22)
+    match std.hot.try_box_new(move s) { .Ok(h) => h, .Err(_) => 0 }
+}
+
+/// Bild als Textur mit Mipmaps
+fn textur(bild: u32, innen: u32, wrap: u32, aniso: u32) -> u32 needs { G, W } {
+    let t = G.tex(TEX2, wrap, LINMIP, LIN, aniso)
+    G.tex_bild(TEX2, t, bild, innen)
+    G.tex_mips(TEX2, t)
+    W.bild_weg(bild)
+    t
+}
+fn Spiel.fertig(mut s: Spiel, nr: u64) needs { G, W } {
+    if nr < 64 { s.da[nr] = 1 }
+    if s.offen > 0 { s.offen -= 1 }
+    if s.bereit { return }
+    s.geladen += 1
+    W.stil("#balken i", "width", "${(s.geladen.to_f64() / s.gesamt.to_f64() * 96.0).to_u64()}%")
+    if s.offen == 0 { s.warte = 1 }
+}
+@export("e_bild")
+pub fn e_bild(h: u64, nr_: u32, bild: u32, bw: u32, bh: u32) needs { G, W } {
+    let s = std.hot.box_take<Spiel>(h)
+    let nr = nr_.to_u64()
+    if nr >= 10000 { s.welt.bild_da(nr - 10000, bild) }
+    else if nr == 3 || nr == 4 || nr == 9 { s.ufer_bild[nr % 4] = bw
+        W.pixel(bild, nr_) }
+    else {
+        if nr == 1 { s.wolken = G.tex(TEX2, WDH, LIN, LIN, 1)
+            G.tex_bild(TEX2, s.wolken, bild, RGBA8)
+            W.bild_weg(bild) }
+        else if nr == 2 { s.schaum = textur(bild, RGBA8, WDH, 8) }
+        else if nr == 6 { s.welt.ortho = textur(bild, SRGBA8, RAND, if s.mobil { 4 } else { 16 }) }
+        else if nr == 10 { s.welt.baum = textur(bild, SRGBA8, RAND, if s.mobil { 2 } else { 8 }) }
+        else if nr == 11 { s.welt.baumn = textur(bild, RGBA8, RAND, if s.mobil { 2 } else { 8 }) }
+        else if nr == 30 { s.eigen.iris = textur(bild, SRGBA8, WDH, 8) }
+        else if nr == 31 { s.eigen.gesicht = textur(bild, SRGBA8, WDH, 8) }
+        s.fertig(nr)
+    }
+    std.hot.box_put(h, move s)
+}
+@export("e_daten")
+pub fn e_daten(h: u64, nr_: u32, d: [u8]) needs { G, W, Ton } {
+    let s = std.hot.box_take<Spiel>(h)
+    let nr = nr_.to_u64()
+    let mobil = s.mobil
+    if nr == 3 { let b = s.ufer_bild[3].to_u64()
+        s.welt.lies_hoehen(d, b, d.len() / 4 / b) }
+    else if nr == 4 { s.baeume = d.to_vec() }
+    else if nr == 5 { s.ufer_json = (try d.to_vec().into_str()).ok() ?? "" }
+    else if nr == 7 { s.welt.lies_karte(d) }
+    else if nr == 8 { s.welt.lies_liste(d) }
+    else if nr == 9 { let b = s.ufer_bild[1]
+        s.welt.ober = G.tex(TEX2A, WDH, LINMIP, LIN, if mobil { 4 } else { 16 })
+        G.tex_daten(TEX2A, s.welt.ober, RGBA8, b, b, (d.len() / 4 / b.to_u64() / b.to_u64()).to_u32(), RGBA, U8, d)
+        G.tex_mips(TEX2A, s.welt.ober) }
+    else if nr == 12 { s.welt.trees = d.to_vec() }
+    else if nr == 13 { s.welt.arten = d.to_vec() }
+    else if nr == 20 { s.eigen.lies_boot(d, mobil, mut s.st) }
+    else if nr == 21 { s.eigen.lies_figur(d, mobil, mut s.st)
+        s.offen += 2
+        s.gesamt += 2 }
+    else if nr == 22 || nr == 23 { s.flotte.lies(d, 0, mut s.st)
+        if nr == 23 { W.lade("assets/boote_normal.glb", 24) } }
+    else if nr == 24 { s.flotte.lies(d, 1, mut s.st)
+        s.flotte.mehr(s.welt)
+        W.tu("alles", 0.0) }
+    else if nr == 25 { s.flotte.lies(d, 1, mut s.st)
+        s.menu.gta_da = true
+        if s.menu.laeuft { s.gta_beginn() } }
+    s.fertig(nr)
+    std.hot.box_put(h, move s)
+}
+@export("e_fehlt")
+pub fn e_fehlt(h: u64, nr: u32) needs { G, W } {
+    let s = std.hot.box_take<Spiel>(h)
+    if nr >= 10000 { s.welt.bild_da((nr - 10000).to_u64(), 0) }
+    else if nr == 25 { s.menu.laeuft = false
+        s.menu.gta_laedt = false
+        W.text("los", "Losfahren")
+        s.melde("Die GTA-Boote konnten nicht geladen werden. Prüfe die Verbindung.") }
+    else { s.fertig(nr.to_u64()) }
+    std.hot.box_put(h, move s)
+}
+@export("e_groesse")
+pub fn e_groesse(h: u64, w: u32, hh: u32, cw: f64, ch: f64) needs { G } { let s = std.hot.box_take<Spiel>(h)
+    s.bild.groesse(w, hh)
+    s.cw = cw
+    s.ch = ch
+    std.hot.box_put(h, move s) }
+
+/// Welt aufbauen, in Schritten, damit der Ladebalken sich bewegt
+fn Spiel.baue(mut s: Spiel) needs { G, W, Z, Ton } {
+    if s.warte == 1 { let j = s.ufer_json.clone()
+        let bw = s.ufer_bild[0].to_u64()
+        s.welt.lies_fein(s.baeume, bw, j)
+        s.baeume = []
+        s.welt.baue_haeuser() }
+    else if s.warte == 2 { s.welt.baue_ufer() }
+    else if s.warte == 3 { let d = move s.welt.trees
+        s.welt.trees = []
+        let a = move s.welt.arten
+        s.welt.arten = []
+        s.welt.baue_baeume(d, a)
+        s.welt.baue_gras() }
+    else if s.warte == 4 { if !s.welt.update(v3(s.b.x, 5.0, s.b.z), 60) { return } }
+    else if s.warte == 5 { let g = Geo { v: [], i: [], breite: 5 }
+        g.kugel(10, 7, s.st.dazu("boje", Stoff { r: 0.686, g: 0.0802, b: 0.0116, rau: 0.45 }))
+        g.wandle(0, m4trs(v3(0.0, 0.1, 0.0), Q {}, v3(0.27, 0.27, 0.27)))
+        let n = netzpuffer(g)
+        s.flotte.dazu_satz("boje", n.vao, 0, n.n, 0)
+        s.flotte.boje = s.flotte.satz("boje")
+        s.flotte.baue(s.welt)
+        s.corona.baue(mut s.st)
+        s.gta.atti.baue(mut s.st)
+        s.gang = gang_neu(s.eigen.figur) }
+    else { W.tu("shader", 0.0)
+        s.warte = 0
+        s.bereit = true
+        s.teile_setzen()
+        s.wetter()
+        s.menu_fertig()
+        W.tu("bereit", 0.0)
+        W.lade("assets/schloss.glb", 23)
+        return }
+    s.warte += 1
+    W.stil("#balken i", "width", "${95 + s.warte}%")
+}
+fn Spiel.texturen(s: Spiel) needs { G } {
+    G.tex_an(0, TEX2, s.wolken)
+    G.tex_an(1, TEX2, s.see.rausch)
+    G.tex_an(2, TEX2A, s.welt.ober)
+    G.tex_an(3, TEX2, s.eigen.s_tex)
+    G.tex_an(4, TEX2, s.welt.s_tex)
+    G.tex_an(5, TEXW, s.himmel.env)
+    G.tex_an(6, TEXW, s.himmel.irr)
+    G.tex_an(10, TEX2, s.welt.ortho)
+    G.tex_an(11, TEX2, s.welt.ufert)
+    G.tex_an(12, TEX2, s.welt.uferid)
+    G.tex_an(13, TEX2, s.welt.feint)
+}
+/// Szenenblock fuer eine Kamera fuellen und binden; liefert (vp, v) kamerarelativ
+fn Spiel.szene(mut s: Spiel, nr: u64, ort: V3, q: Q, ty: f64, tx: f64, nah: f64, klipp: f64, R: V3) -> (M4, M4) needs { G } {
+    let v = m4tq(V3 {}, q).umkehr()
+    let p = m4id()
+    p.m[0] = 1.0 / tx
+    p.m[5] = 1.0 / ty
+    p.m[10] = (40000.0 + nah) / (nah - 40000.0)
+    p.m[11] = -1.0
+    p.m[14] = 80000.0 * nah / (nah - 40000.0)
+    p.m[15] = 0.0
+    let vp = p.mal(v)
+    s.sz.himmel(s.himmel)
+    s.sz.kamera(vp, v, ort, klipp)
+    s.sz.schatten(s.eigen.schatten_m(ort), s.welt.schatten_m(ort))
+    s.sz.zeit(s.T, if s.kam.ort.y < 0.0 { 1.0 } else { 0.0 }, if s.welt.s_an { 1.0 } else { 0.0 }, 1.0)
+    s.sz.versatz(R.minus(ort))
+    s.sz.feuer(s.gta.licht.minus(ort), s.gta.licht_st)
+    s.sz.bild(s.e.wind, 1.0 / s.eigen.s_n.to_f64(), tx, ty)
+    s.sz.lade(nr)
+    (vp, v)
+}
+/// Bezugspunkt aller Modelle in diesem Bild
+pub fn Spiel.mitte(s: Spiel) -> V3 { v3(s.kam.ort.x, 0.0, s.kam.ort.z) }
+pub fn Spiel.zeichne(mut s: Spiel, dt: f64) needs { G, W, Ton } {
+    let R = s.mitte()
+    let c = cos(s.b.th)
+    let si = -sin(s.b.th)
+    s.texturen()
+    G.aus(MISCH)
+    G.aus(SEITE)
+    G.aus(TTEST)
+    s.st.lade()
+    s.see.setze_wind(s.e.wind)
+    s.see.kraeusel(s.T)
+    s.see.bugwelle(klemm(dt, 0.001, 0.05), s.b.x, s.b.z, c, si, abs(s.b.U), abs(s.b.gas) * klemm(0.35 + abs(s.b.U) / 6.0, 0.0, 1.2) * (if s.e.motor == 0 && !s.b.tu { 0.75 } else { 1.0 }), if s.b.luft > 0.0 || s.b.weg { 0.0 } else { 1.0 })
+    s.see.block()
+    G.an(TTEST)
+    G.tex_an(0, TEX2, s.wolken)
+    s.wetter_k += 1
+    if s.wetter_neu && s.wetter_k % 4 == 1 { s.wetter_neu = false
+        s.himmel.setze(s.e.zeit, s.e.wolke)
+        s.sz.himmel(s.himmel)
+        s.sz.lade(4)
+        s.himmel.backe()
+        s.texturen() }
+    let k = s.kam
+    let vor = k.vor()
+    let fl = v3(vor.x, 0.0, vor.z).norm()
+    let _ = s.welt.update(k.ort, 1)
+    s.welt.gras_update(if s.f.modus == 1 { v3(s.f.x, s.f.y + 1.0, s.f.z) } else { k.ort })
+    s.welt.ordne(k.ort)
+    s.verkehr(dt)
+    s.fx.update(dt, k.ort, R)
+    s.fx.gischt_lade(R)
+    s.gta.atti.lade(R, s.gta.t)
+    s.eigen.rechne(R, if s.b.typ == 0 { s.b.ruder } else { 0.0 })
+    s.welt.schatten_update(k.ort, fl, s.himmel, mut s.sz, s.flotte)
+    let beim = s.f.modus == 0 || hypot(s.f.x - s.b.x, s.f.z - s.b.z) < 4.0
+    s.eigen.schatten(if beim { v3(s.b.x, 0.4, s.b.z) } else { v3(s.f.x, 0.4, s.f.z) }, s.himmel, R, mut s.sz)
+    s.corona.zeichne(s.eigen, R, 2)
+    s.texturen()
+    let ty = std.f64.tan(k.fov * PI / 360.0)
+    let tx = ty * k.seite
+    // Spiegelbild
+    let oben = k.q.dreh(v3(0.0, 1.0, 0.0))
+    let so = v3(k.ort.x, -k.ort.y, k.ort.z)
+    let sq = qblick(V3 {}, v3(vor.x, -vor.y, vor.z), v3(-oben.x, oben.y, -oben.z))
+    let (vps, vs) = s.szene(1, so, sq, ty * 1.18, tx * 1.18, k.nah, 1.0, R)
+    let ms = if s.mobil { s.bild.s } else { s.bild.sm }
+    G.fbo_an(ms)
+    G.sicht(0, 0, s.bild.sw, s.bild.sh)
+    G.farbe(0.0, 0.0, 0.0, 1.0)
+    G.leere(B_FARBE | B_TIEFE)
+    s.eigen.zeichne(0, 1, R, if s.gta.an { 1.0 } else { 0.0 }, s.nass)
+    s.flotte.zeichne(false)
+    s.gta.atti.zeichne(s.corona.p, s.corona.l[0], R)
+    s.welt.zeichne(Blick { c: so, k: kegel(vps), spiegel: true }, !s.mobil)
+    s.himmel_malen()
+    G.an(MISCH)
+    G.tiefe(0)
+    s.fx.zeichne()
+    G.tiefe(1)
+    G.aus(MISCH)
+    if !s.mobil { G.blit(s.bild.sm, s.bild.s, s.bild.sw, s.bild.sh, B_FARBE | B_TIEFE)
+        G.wegwerfen(s.bild.sm, 3) }
+    // Szene
+    let (vp, v) = s.szene(0, k.ort, k.q, ty, tx, k.nah, 0.0, R)
+    G.fbo_an(s.bild.ms)
+    G.sicht(0, 0, s.bild.w, s.bild.h)
+    G.leere(B_FARBE | B_TIEFE)
+    s.eigen.zeichne(0, 3, R, if s.gta.an { 1.0 } else { 0.0 }, s.nass)
+    s.corona.zeichne(s.eigen, R, 0)
+    s.flotte.zeichne(false)
+    s.gta.atti.zeichne(s.corona.p, s.corona.l[0], R)
+    s.welt.zeichne(Blick { c: k.ort, k: kegel(vp) }, true)
+    if s.flotte.str_n > 0 { s.sz.versatz(s.flotte.str_l.minus(k.ort))
+        s.sz.lade(2)
+        s.flotte.strasse_zeichne()
+        G.ubo(0, s.sz.puf[0]) }
+    s.himmel_malen()
+    // Wasser liest Farbe und Tiefe der fertigen Szene und wird in dasselbe Bild gemalt
+    G.blit(s.bild.ms, s.bild.r, s.bild.w, s.bild.h, B_FARBE | B_TIEFE)
+    G.fbo_an(s.bild.ms)
+    G.tex_an(2, TEX2, s.bild.r_c)
+    G.tex_an(3, TEX2, s.bild.r_d)
+    G.tex_an(4, TEX2, s.bild.s_c)
+    G.tex_an(5, TEX2, s.bild.s_d)
+    let boot_i = m4tq(s.eigen.ort.minus(k.ort), s.eigen.q).umkehr()
+    if !s.eigen.boot_an { boot_i.m[13] += 1e6 }
+    // Spiegelpunkte sind relativ zur echten Kamera, die Spiegelkamera steht 2y tiefer
+    let vps2 = vps.mal(m4ort(0.0, 2.0 * k.ort.y, 0.0))
+    let (gier, halb) = faecher(k, ty, tx)
+    s.see.zeichne(gier, halb, s.bild.w.to_f64(), s.bild.h.to_f64(), vps2.umkehr(), vps2, vp.umkehr(), boot_i, s.schaum)
+    s.texturen()
+    // Durchsichtiges
+    G.an(MISCH)
+    G.misch(0x0302, 0x0303)
+    G.tiefe(0)
+    s.flotte.spuren_zeichne(s.schaum)
+    s.fx.gischt_zeichne()
+    s.fx.zeichne()
+    G.misch(1, 1)
+    s.saeule_zeichne(R)
+    G.misch(0x0302, 0x0303)
+    s.eigen.zeichne(3, 4, R, if s.gta.an { 1.0 } else { 0.0 }, s.nass)
+    s.corona.zeichne(s.eigen, R, 1)
+    G.tiefe(1)
+    G.aus(MISCH)
+    G.blit(s.bild.ms, s.bild.r, s.bild.w, s.bild.h, B_FARBE)
+    G.wegwerfen(s.bild.ms, 3)
+    s.bild.schluss(s.himmel, s.e.regen, s.e.wolke)
+}
+fn Spiel.himmel_malen(s: Spiel) needs { G } { G.nutze(s.himmel.p)
+    G.tiefe(0)
+    G.felder(DREI, 0, 3)
+    G.tiefe(1) }
+/// Boot und Figur an ihren Platz stellen
+fn Spiel.stelle(mut s: Spiel) {
+    let q = s.boot_q()
+    let o = v3(s.b.x, s.b.y, s.b.z)
+    if s.b.typ == 0 { s.eigen.ort = o
+        s.eigen.q = q
+        s.eigen.boot_an = !s.b.weg
+        s.eigen.russ = s.b.russ } else { s.eigen.boot_an = false }
+    s.eigen.f_boot = s.f.modus == 0 && s.b.typ == 0
+    if s.f.modus == 0 { if s.b.typ == 0 { s.eigen.f_ort = v3(0.24, 0.515 - 0.9 * 1.075, 0.38)
+            s.eigen.f_q = qy(PI / 2.0) }
+        else { s.eigen.f_ort = o.plus(q.dreh(s.sitz()))
+            s.eigen.f_q = q.mal(qy(PI / 2.0)) } }
+    else if s.f.modus == 3 { s.eigen.f_ort = s.gta.sz.p
+        s.eigen.f_q = qy(s.gta.sz.th) }
+    else { s.eigen.f_ort = v3(s.f.x, s.f.y, s.f.z)
+        s.eigen.f_q = qy(s.f.th) }
+}
+fn Spiel.schritt(mut s: Spiel, dt: f64) needs { G, W, Ton } {
+    s.T += dt
+    let (g, l) = s.eingabe(dt)
+    if s.gta.an && !s.menu.offen { s.gta_update(dt) }
+    s.schaden_update(dt)
+    if s.f.modus == 0 { s.fahren(dt, g, l)
+        s.f.x = s.b.x
+        s.f.z = s.b.z
+        s.f.y = 0.0 }
+    else { s.fahren(dt, 0.0, 0.0)
+        if s.f.modus != 3 { s.laufen(dt, g, l) } }
+    s.fx.gischt(dt, s.b, s.see.hoehe(s.b.x, s.b.z, s.T))
+    s.stelle()
+    // Haltung: Ruhe, Bewegungsspur, dann alles Gerechnete obendrauf
+    s.clip_t += dt
+    s.gang.ruhe(mut s.eigen.figur)
+    let name = if s.f.modus == 0 { "fahren" } else { "stehen" }
+    for i in 0..s.eigen.figur.clips.len() { if s.eigen.figur.clips[i].name != name { continue }
+        let D = s.eigen.figur.clips[i].dauer
+        s.eigen.clip(i, if s.f.modus == 0 { klemm(0.5 + s.b.ruder * 0.5, 0.0, 1.0) * D * 0.999 } else { rest(s.clip_t, max(0.01, D)) }) }
+    if s.gta.an && (s.f.modus == 3 || s.f.modus == 0) { s.gta_figur() }
+    if s.f.modus == 1 || s.f.modus == 2 { let w = s.f.modus == 2
+        s.nass = if w { 1.0 } else { max(0.0, s.nass - dt / 45.0) }
+        s.gang.update(mut s.eigen.figur, dt, s.f.v, s.f.dreh, w) }
+    s.corona.update(dt, mut s.eigen, mut s.gang)
+    if s.e.lauf { s.e.zeit += dt / 60.0
+        if s.e.zeit > 22.5 { s.e.zeit = 4.5 }
+        s.wetter_neu = true }
+}
+@export("e_takt")
+pub fn e_takt(h: u64, dt: f64) needs { G, W, Z, Ton } {
+    let s = std.hot.box_take<Spiel>(h)
+    if s.bereit { s.uhren(dt)
+        if !s.hilfe.offen { s.schritt(if s.gta.an { dt * s.gta.zeit } else { dt }) }
+        s.kamera(dt)
+        s.zeichne(dt)
+        let a = floor(s.hud)
+        s.hud += dt * 5.0
+        if floor(s.hud) != a { s.anzeige()
+            if s.e.lauf { s.wetter() } } } else if s.warte > 0 { s.baue() }
+    std.hot.box_put(h, move s)
+}
+@export("e_schritt")
+pub fn e_schritt(h: u64, dt: f64) needs { G, W, Ton } { let s = std.hot.box_take<Spiel>(h)
+    if s.bereit { s.uhren(dt)
+        s.schritt(if s.gta.an { dt * s.gta.zeit } else { dt }) }
+    std.hot.box_put(h, move s) }
+@export("e_zeichne")
+pub fn e_zeichne(h: u64, dt: f64) needs { G, W, Ton } { let s = std.hot.box_take<Spiel>(h)
+    if s.bereit { s.kamera(dt)
+        s.zeichne(dt) }
+    std.hot.box_put(h, move s) }
+@export("e_test")
+pub fn e_test(h: u64, was: [u8], a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64) -> f64 needs { G, W, Z, Ton } {
+    let s = std.hot.box_take<Spiel>(h)
+    let t = (try was.to_vec().into_str()).ok() ?? ""
+    let r: f64 = 0.0
+    if t == "kam" { s.test_kam = [a, b, c, d, e, f, g] }
+    else if t == "wetter" { s.e.zeit = a
+        s.e.wolke = b
+        s.e.wind = c
+        s.e.regen = d
+        s.wetter_neu = true }
+    else if t == "hoehe" { r = s.welt.hoehe(a, b) }
+    else if t == "ort" { s.ort(a, b, c) }
+    else if t == "stoffe" { r = s.st.namen.len().to_f64() }
+    else if t == "boote" { r = s.flotte.liste.len().to_f64() }
+    else if t == "x" { r = s.b.x }
+    else if t == "z" { r = s.b.z }
+    else if t == "th" { r = s.b.th }
+    else if t == "U" { r = s.b.U }
+    else if t == "y" { r = s.b.y }
+    else if t == "hp" { r = s.b.hp }
+    else if t == "typ" { r = s.b.typ.to_f64() }
+    else if t == "modus" { r = s.f.modus.to_f64() }
+    else if t == "leben" { r = s.gta.leben }
+    else if t == "geld" { r = s.gta.geld }
+    else if t == "stelle" { s.figur_modus(a.to_u64())
+        s.f.x = b
+        s.f.z = c
+        s.f.th = d }
+    else if t == "sonst" { if a == 1.0 { s.gta.fahnd = b } else if a == 2.0 { s.gta.atti.warte = 0.0 } else if a == 3.0 { s.gta.leben = b } else if a == 4.0 { s.b.hp = b } else if a == 5.0 { s.explodiere(b.to_u64(), true) } else if a == 6.0 { s.gta.auftrag_t = 0.0
+            s.gta.kann = true
+            // 7: Auftrag weg, 8: Ereignis melden, 9: naechstes Boot entern
+            s.gta.letzter = (b.to_u64() + 5) % 6 } else if a == 7.0 { s.auftrag_weg() } else if a == 8.0 { s.ereignis(b.to_u64(), c, 0) } else if a == 9.0 { let i = s.gta.a.b
+            if i != NIX { s.entern(i) } } }
+    else if t == "ax" { r = s.gta.a.x }
+    else if t == "az" { r = s.gta.a.z }
+    else if t == "art" { r = if s.gta.a.da { s.gta.a.art.to_f64() } else { -1.0 } }
+    else if t == "bx" { r = s.flotte.liste[a.to_u64()].x }
+    else if t == "bz" { r = s.flotte.liste[a.to_u64()].z }
+    else if t == "bth" { r = s.flotte.liste[a.to_u64()].th }
+    else if t == "btyp" { r = s.flotte.liste[a.to_u64()].typ.to_f64() }
+    else if t == "bsinkt" { r = s.flotte.liste[a.to_u64()].sinkt }
+    else if t == "bki" { r = if s.flotte.liste[a.to_u64()].ki { 1.0 } else { 0.0 } }
+    std.hot.box_put(h, move s)
+    r
+}

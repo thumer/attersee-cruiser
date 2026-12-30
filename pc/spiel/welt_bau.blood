@@ -1,0 +1,872 @@
+// Landschaft bauen: Hoehenabfragen, Gelaendenetze, Haeuser, Stege, Uferbewuchs
+namespace cruiser
+
+// ---------- Hoehen
+pub fn Welt.grob(w: Welt, x: f64, z: f64) -> f64 {
+    let u = klemm((x + 13000.0) / w.res - 0.5, 0.0, w.hw.to_f64() - 1.001)
+    let v = klemm((z + 14000.0) / w.res - 0.5, 0.0, w.hh.to_f64() - 1.001)
+    let i = u.to_u64()
+    let j = v.to_u64()
+    let a = u - i.to_f64()
+    let b = v - j.to_f64()
+    let q = j * w.hw + i
+    let h0 = w.z[q].to_f64() * (1.0 - a) + w.z[q + 1].to_f64() * a
+    let h1 = w.z[q + w.hw].to_f64() * (1.0 - a) + w.z[q + w.hw + 1].to_f64() * a
+    (h0 * (1.0 - b) + h1 * b) * 0.05 - 200.0
+}
+/// Nummer der feinen Kachel oder 65535
+fn Welt.kachel_fein(w: Welt, x: f64, z: f64) -> u64 {
+    let u = (x + 13000.0) / 256.0
+    let v = (z + 14000.0) / 256.0
+    if u < 0.0 || v < 0.0 || u >= 128.0 || v >= 128.0 { return 65535 }
+    w.fi[v.to_u64() * 128 + u.to_u64()].to_u64()
+}
+/// Hoehe ueber dem Seespiegel; am Ufer aus dem 2-m-Gelaende, sonst aus dem groben
+pub fn Welt.hoehe(w: Welt, x: f64, z: f64) -> f64 {
+    let f = w.kachel_fein(x, z)
+    if f == 65535 { return w.grob(x, z) }
+    let p = rest(x + 13000.0, 256.0) * 0.5
+    let q = rest(z + 14000.0, 256.0) * 0.5
+    let i = min(p, 127.0).to_u64()
+    let j = min(q, 127.0).to_u64()
+    let a = p - i.to_f64()
+    let b = q - j.to_f64()
+    let k = f * 16641 + j * 129 + i
+    let h0 = w.fh[k].to_f64() * (1.0 - a) + w.fh[k + 1].to_f64() * a
+    let h1 = w.fh[k + 129].to_f64() * (1.0 - a) + w.fh[k + 130].to_f64() * a
+    (h0 * (1.0 - b) + h1 * b) * 0.05
+}
+/// Hoehe genau auf den Dreiecken des feinsten Gelaendenetzes
+pub fn Welt.boden(w: Welt, x: f64, z: f64) -> f64 {
+    let fein = w.kachel_fein(x, z) != 65535
+    let d = if fein { if w.mobil { 4.0 } else { 2.0 } } else { 1000.0 / std.f64.round(1000.0 / w.res) }
+    let u = (x + 13000.0) / d
+    let v = (z + 14000.0) / d
+    let i = floor(u)
+    let j = floor(v)
+    let a = u - i
+    let b = v - j
+    let X = i * d - 13000.0
+    let Y = j * d - 14000.0
+    let h1 = w.hoehe(X + d, Y)
+    let h2 = w.hoehe(X, Y + d)
+    if a + b < 1.0 { let h = w.hoehe(X, Y)
+        return h + (h1 - h) * a + (h2 - h) * b }
+    let h = w.hoehe(X + d, Y + d)
+    h + (h2 - h) * (1.0 - a) + (h1 - h) * (1.0 - b)
+}
+/// liegt der Punkt in einem Gebaeude? y: Hoehe, ueber dem Dach zaehlt nicht
+pub fn Welt.im_haus(w: Welt, x: f64, z: f64, y: f64) -> bool {
+    let k = w.hg.zelle(x, z)
+    if k == 99999999 || w.hg.ab.len() == 0 { return false }
+    for i in w.hg.ab[k].to_u64()..w.hg.ab[k + 1].to_u64() {
+        let nr = w.hg.liste[i].to_u64()
+        if y > w.haeuser[nr].z + w.haeuser[nr].h * 1.2 + 2.0 { continue }
+        let n = w.haeuser[nr].p.len() / 2
+        let drin = false
+        let c = n - 1
+        for a in 0..n {
+            let ax = w.haeuser[nr].p[a * 2]
+            let az = w.haeuser[nr].p[a * 2 + 1]
+            let cx = w.haeuser[nr].p[c * 2]
+            let cz = w.haeuser[nr].p[c * 2 + 1]
+            if (az > z) != (cz > z) && x < (cx - ax) * (z - az) / (cz - az) + ax { drin = !drin }
+            c = a
+        }
+        if drin { return true }
+    }
+    false
+}
+/// naechster Steg: (Abstand, Normale x, Normale z)
+pub fn Welt.steg(w: Welt, x: f64, z: f64) -> (f64, f64, f64) {
+    let b: (f64, f64, f64) = (1e9, 0.0, 0.0)
+    let best: f64 = 1e9
+    for dj in 0u64..3 { for di in 0u64..3 {
+        let k = w.sg.zelle(x + (di.to_f64() - 1.0) * 60.0, z + (dj.to_f64() - 1.0) * 60.0)
+        if k == 99999999 { continue }
+        for q in w.sg.ab[k].to_u64()..w.sg.ab[k + 1].to_u64() {
+            let i = w.sg.liste[q].to_u64() * 4
+            let ax = w.sl[i]
+            let az = w.sl[i + 1]
+            if abs(ax - x) > 60.0 || abs(az - z) > 60.0 { continue }
+            let dx = w.sl[i + 2] - ax
+            let dz = w.sl[i + 3] - az
+            let l0 = dx * dx + dz * dz
+            let l = if l0 == 0.0 { 1.0 } else { l0 }
+            let t = k01(((x - ax) * dx + (z - az) * dz) / l)
+            let px = x - ax - dx * t
+            let pz = z - az - dz * t
+            let d = hypot(px, pz)
+            if d < best { best = d
+                let e = if d == 0.0 { 1.0 } else { d }
+                b = (d, px / e, pz / e) }
+        }
+    } }
+    b
+}
+pub fn Welt.steg_ab(w: Welt, x: f64, z: f64) -> f64 { let (d, a, b) = w.steg(x, z)
+    d }
+
+// ---------- Gelaendenetze
+/// Gitter n x n mit Schuerze; Dreiecksliste je Aufloesung nur einmal
+fn Welt.raster_ib(mut w: Welt, n: u64) -> Raster needs { G } {
+    for q in w.raster { if q.n == n { return q } }
+    let I: Vec<u32> = []
+    let m = n + 1
+    for j in 0..n { for i in 0..n { let a = j * m + i
+        for q in [a, a + m, a + 1, a + 1, a + m, a + m + 1] { I.push(q.to_u32()) } } }
+    for r in 0u64..4 { let b = m * m + r * m * 2
+        for k in 0..n { let a = b + k * 2
+            for q in [a, a + 1, a + 2, a + 2, a + 1, a + 3, a, a + 2, a + 1, a + 2, a + 3, a + 1] { I.push(q.to_u32()) } } }
+    let r = Raster { n, ib: G.puffer_u(IDX, I, FEST), anz: I.len().to_u32() }
+    w.raster.push(r)
+    r
+}
+/// ein Eckpunkt: Ort und Normale gepackt
+@inline pub fn ecke(mut V: Vec<u32>, x: f64, y: f64, z: f64, a: f64, b: f64, c: f64, w: u32) {
+    V.push(x.to_f32().to_bits())
+    V.push(y.to_f32().to_bits())
+    V.push(z.to_f32().to_bits())
+    V.push(i16wort(a.to_f32()) | (i16wort(b.to_f32()) << 16))
+    V.push(i16wort(c.to_f32()) | (w << 16))
+}
+fn Welt.netz(mut w: Welt, fein: bool, x0: f64, z0: f64, n: u64, d: f64, e: f64, tief: f64) -> (u32, u32, u32, f64, f64) needs { G } {
+    let V: Vec<u32> = []
+    let m = n + 1
+    V.reserve((m * m + m * 8) * 5)
+    let lo: f64 = 1e9
+    let hi: f64 = -1e9
+    for j in 0..m { for i in 0..m {
+        let x = x0 + i.to_f64() * d
+        let z = z0 + j.to_f64() * d
+        let h = if fein { w.hoehe(x, z) } else { w.grob(x, z) }
+        let a = if fein { w.hoehe(x - e, z) - w.hoehe(x + e, z) } else { w.grob(x - e, z) - w.grob(x + e, z) }
+        let b = if fein { w.hoehe(x, z - e) - w.hoehe(x, z + e) } else { w.grob(x, z - e) - w.grob(x, z + e) }
+        let l = 1.0 / hypot3(a, 2.0 * e, b)
+        lo = min(lo, h)
+        hi = max(hi, h)
+        ecke(mut V, x - x0, h, z - z0, a * l, 2.0 * e * l, b * l, 0)
+    } }
+    for r in 0u64..4 { for k in 0..m {
+        let q = if r == 0 { k * m } else if r == 1 { k * m + n } else if r == 2 { k } else { n * m + k }
+        for s in 0u64..2 { for c in 0u64..5 { let v = V[q * 5 + c]
+            if c == 1 && s == 1 { v = (std.f32.from_bits(v) - tief.to_f32()).to_bits() }
+            V.push(v) } }
+    } }
+    let r = w.raster_ib(n)
+    let vb = G.puffer_u(PUF, V, FEST)
+    let vao = G.vao()
+    G.attr(0, vb, 3, F32, 0, 0, 20, 0, 0)
+    G.attr(1, vb, 4, I16, 1, 0, 20, 12, 0)
+    G.index(r.ib)
+    G.vao_an(0)
+    (vao, vb, r.anz, lo - tief, hi)
+}
+fn Welt.fein_maske(w: Welt, f: u64, an: bool) needs { G } { G.tex_teil(TEX2, w.feint, w.fein[f].ix.to_u32(), w.fein[f].iy.to_u32(), 1, 1, ROT, U8, if an { [255u8] } else { [0u8] }) }
+/// feine Kacheln rund um die Kamera; liefert true, wenn nichts mehr fehlt
+fn Welt.fein_update(mut w: Welt, C: V3, max_: u64) -> bool needs { G } {
+    let R: f64 = if w.mobil { 620.0 } else { 1000.0 }
+    let d: f64 = if w.mobil { 4.0 } else { 2.0 }
+    let offen = true
+    let k: u64 = 0
+    while k < w.f_da.len() {
+        let f = w.f_da[k]
+        if hypot(w.fein[f].ix.to_f64() * 256.0 + 128.0 - 13000.0 - C.x, w.fein[f].iy.to_f64() * 256.0 + 128.0 - 14000.0 - C.z) > R + 260.0 {
+            G.vao_weg(w.fein[f].vao)
+            G.puffer_weg(w.fein[f].vb)
+            w.fein[f].vao = 0
+            w.fein_maske(f, false)
+            let l = w.f_da.len() - 1
+            w.f_da[k] = w.f_da[l]
+            w.f_da.truncate(l)
+        } else { k += 1 }
+    }
+    for r in 0..max_ + 1 {
+        let best = R
+        let bi: u64 = 65535
+        for f in 0..w.fein.len() { if w.fein[f].vao == 0 {
+            let q = hypot(w.fein[f].ix.to_f64() * 256.0 + 128.0 - 13000.0 - C.x, w.fein[f].iy.to_f64() * 256.0 + 128.0 - 14000.0 - C.z)
+            if q < best { best = q
+                bi = f } } }
+        if bi == 65535 { return true }
+        if r == max_ { return false }
+        let x0 = w.fein[bi].ix.to_f64() * 256.0 - 13000.0
+        let z0 = w.fein[bi].iy.to_f64() * 256.0 - 14000.0
+        let n: u64 = if w.mobil { 64 } else { 128 }
+        let (vao, vb, anz, lo, hi) = w.netz(true, x0, z0, n, d, d, 8.0)
+        w.fein[bi].vao = vao
+        w.fein[bi].vb = vb
+        w.fein[bi].n = anz
+        w.fein[bi].y = (lo + hi) / 2.0
+        w.fein[bi].r = 182.0 + (hi - lo) / 2.0
+        w.f_da.push(bi)
+        w.fein_maske(bi, true)
+    }
+    true
+}
+/// Gelaende nachfuehren; max_: hoechstens so viele Kacheln neu
+pub fn Welt.gelaende(mut w: Welt, C: V3, max_: u64) -> bool needs { G } {
+    let fertig = w.fein_update(C, max_)
+    let frei = max_
+    loop {
+        // die naechste Kachel, die feiner werden muss, zuerst
+        let best: f64 = 1e9
+        let bk: u64 = 9999
+        let bs: u64 = 0
+        for k in 0u64..728 {
+            let ix = k % 26
+            let iy = k / 26
+            let dx = max(abs(-12500.0 + ix.to_f64() * 1000.0 - C.x) - 500.0, 0.0)
+            let dz = max(abs(-13500.0 + iy.to_f64() * 1000.0 - C.z) - 500.0, 0.0)
+            let d = hypot(dx, dz)
+            let st: u64 = if w.mobil { if d < 900.0 { 1 } else if d < 2600.0 { 2 } else if d < 7000.0 { 5 } else { 10 } } else { if d < 1500.0 { 1 } else if d < 4000.0 { 2 } else if d < 9000.0 { 5 } else { 10 } }
+            let alt = w.kacheln[k].st
+            if alt == st || (alt != 0 && alt < st && alt.to_f64() * 2.6 > st.to_f64()) { continue }
+            if d < best { best = d
+                bk = k
+                bs = st }
+        }
+        if bk == 9999 { return fertig }
+        if frei == 0 { return false }
+        frei -= 1
+        if w.kacheln[bk].vao != 0 { G.vao_weg(w.kacheln[bk].vao)
+            G.puffer_weg(w.kacheln[bk].vb) }
+        let n = std.f64.round(1000.0 / (w.res * bs.to_f64())).to_u64()
+        let (vao, vb, anz, lo, hi) = w.netz(false, -13000.0 + (bk % 26).to_f64() * 1000.0, -14000.0 + (bk / 26).to_f64() * 1000.0, n, 1000.0 / n.to_f64(), w.res * bs.to_f64(), 6.0 * bs.to_f64())
+        w.kacheln[bk] = Kachel { st: bs, vao, vb, n: anz, tief: lo, hoch: hi }
+    }
+    fertig
+}
+
+// ---------- Haeuser und Stege
+struct Bau { v: Vec<u32>, ox: f64, oz: f64, lo: f64 = 1e9, hi: f64 = -1e9, r: f64 = 0.0 }
+const GLATT: [f64; 3] = [4.0, 0.0, 0.0]
+const OHNE: [f64; 8] = [-1.0; 8]
+fn Bau.tri(mut k: Bau, a: V3, b: V3, c: V3, f: V3, uv: [f64; 6], art: [f64; 3]) {
+    let n = b.minus(a).kreuz(c.minus(a))
+    let l0 = n.laenge()
+    let n1 = n.mal(1.0 / (if l0 == 0.0 { 1.0 } else { l0 }))
+    let farbe = (sqrt(k01(f.x)) * 255.0 + 0.5).to_u32() | ((sqrt(k01(f.y)) * 255.0 + 0.5).to_u32() << 8) | ((sqrt(k01(f.z)) * 255.0 + 0.5).to_u32() << 16)
+    let aw = art[1].to_u32() | ((min(art[2], 320.0) * 100.0).to_u32() << 16)
+    let p: [V3; 3] = [a, b, c]
+    for i in 0u64..3 {
+        let x = p[i].x - k.ox
+        let z = p[i].z - k.oz
+        k.lo = min(k.lo, p[i].y)
+        k.hi = max(k.hi, p[i].y)
+        k.r = max(k.r, hypot(x, z))
+        ecke(mut k.v, x, p[i].y, z, n1.x, n1.y, n1.z, art[0].to_u32())
+        k.v.push(farbe)
+        k.v.push(uv[i * 2].to_f32().to_bits())
+        k.v.push(uv[i * 2 + 1].to_f32().to_bits())
+        k.v.push(aw)
+    }
+}
+fn Bau.vier(mut k: Bau, a: V3, b: V3, c: V3, d: V3, f: V3, u: [f64; 8], art: [f64; 3]) {
+    k.tri(a, b, c, f, [u[0], u[1], u[2], u[3], u[4], u[5]], art)
+    k.tri(a, c, d, f, [u[0], u[1], u[4], u[5], u[6], u[7]], art)
+}
+/// Hausachse: a laengs, c quer
+@derive(Copy)
+struct Achse { x: f64, z: f64 }
+fn Achse.p(r: Achse, a: f64, c: f64, y: f64) -> V3 { v3(a * r.x - c * r.z, y, a * r.z + c * r.x) }
+fn Bau.kiste(mut k: Bau, r: Achse, a0: f64, a1: f64, c0: f64, c1: f64, y0: f64, y1: f64, f: V3, art: [f64; 3]) {
+    let e: [(f64, f64); 4] = [(a0, c0), (a1, c0), (a1, c1), (a0, c1)]
+    for i in 0u64..4 {
+        let (pa, pc) = e[i]
+        let (qa, qc) = e[(i + 1) % 4]
+        let L = hypot(qa - pa, qc - pc)
+        k.vier(r.p(pa, pc, y0), r.p(qa, qc, y0), r.p(qa, qc, y1), r.p(pa, pc, y1), f, [0.0, 0.0, L, 0.0, L, y1 - y0, 0.0, y1 - y0], art)
+    }
+    for y in [y0, y1] { k.vier(r.p(a0, c0, y), r.p(a1, c0, y), r.p(a1, c1, y), r.p(a0, c1, y), f, OHNE, GLATT) }
+}
+/// Vieleck in Dreiecke zerlegen (Ohren abschneiden); liefert Eckennummern
+pub fn dreiecke(p: [f64]) -> Vec<u64> {
+    let n = p.len() / 2
+    let aus: Vec<u64> = []
+    let idx: Vec<u64> = []
+    let fl: f64 = 0.0
+    for i in 0..n { let k = (i + 1) % n
+        fl += p[i * 2] * p[k * 2 + 1] - p[k * 2] * p[i * 2 + 1] }
+    for i in 0..n { idx.push(if fl > 0.0 { i } else { n - 1 - i }) }
+    let versuche: u64 = 0
+    let i: u64 = 0
+    while idx.len() > 3 && versuche < idx.len() {
+        let m = idx.len()
+        let a = idx[(i + m - 1) % m]
+        let b = idx[i % m]
+        let c = idx[(i + 1) % m]
+        let (ax, az) = (p[a * 2], p[a * 2 + 1])
+        let (bx, bz) = (p[b * 2], p[b * 2 + 1])
+        let (cx, cz) = (p[c * 2], p[c * 2 + 1])
+        let ohr = (bx - ax) * (cz - az) - (bz - az) * (cx - ax) > 0.0
+        if ohr { for q in idx { if q == a || q == b || q == c { continue }
+            let (x, z) = (p[q * 2], p[q * 2 + 1])
+            if (bx - ax) * (z - az) - (bz - az) * (x - ax) >= 0.0 && (cx - bx) * (z - bz) - (cz - bz) * (x - bx) >= 0.0 && (ax - cx) * (z - cz) - (az - cz) * (x - cx) >= 0.0 { ohr = false
+                break } } }
+        if ohr { for q in [a, b, c] { aus.push(q) }
+            for q in i % m..m - 1 { idx[q] = idx[q + 1] }
+            idx.truncate(m - 1)
+            versuche = 0
+            i = i % (m - 1) } else { versuche += 1
+            i = (i + 1) % m }
+    }
+    if idx.len() == 3 { for q in idx { aus.push(q) } }
+    aus
+}
+const DACH: [[f64; 3]; 6] = [[0.30, 0.125, 0.075], [0.23, 0.10, 0.065], [0.15, 0.115, 0.10], [0.33, 0.15, 0.09], [0.115, 0.11, 0.11], [0.26, 0.13, 0.09]]
+const WAND: [[f64; 3]; 6] = [[0.74, 0.71, 0.64], [0.80, 0.78, 0.74], [0.76, 0.68, 0.50], [0.68, 0.68, 0.66], [0.80, 0.72, 0.58], [0.72, 0.62, 0.52]]
+const BRAUN: [[f64; 3]; 3] = [[0.17, 0.095, 0.05], [0.24, 0.14, 0.075], [0.12, 0.075, 0.045]]
+fn fa(c: [f64; 3]) -> V3 { v3(c[0], c[1], c[2]) }
+
+fn baustelle(mut bs: Vec<Bau>, mut wo: std.Map<u64, u64>, x: f64, z: f64) -> u64 {
+    let i = floor((x + 13000.0) / 1000.0)
+    let j = floor((z + 14000.0) / 1000.0)
+    let k = (max(i, 0.0) + max(j, 0.0) * 100.0).to_u64()
+    if wo.lookup(k) is .Some(n) { return n }
+    let n = bs.len()
+    bs.push(Bau { v: [], ox: i * 1000.0 - 12500.0, oz: j * 1000.0 - 13500.0 })
+    let _ = wo.put(k, n)
+    n
+}
+/// Haeuser aus Grundrissen: Waende mit Fenstern, Satteldach, Gauben, Balkone, Bootshuettentore, Kamine
+fn Welt.haus(w: Welt, mut k: Bau, p: [f64], z: f64, hoch: f64, t: u64, mut rnd: Zufall) {
+    let n = p.len() / 2
+    let holz = t == 1
+    let bad = hypot(p[0] + 2811.0, p[1] - 3418.0) < 14.0
+    let h = if bad { 5.4 } else { max(2.3, hoch * (if t == 2 { 1.0 } else { 0.68 })) }
+    let wd = if bad { fa(WAND[1]) } else if holz { let q0 = 0.17 + 0.07 * rnd.neu()
+        v3(q0, 0.115 + 0.04 * rnd.neu(), 0.075) } else { fa(WAND[rnd.wahl(6)]) }
+    let d = if bad { v3(0.34, 0.13, 0.07) } else if holz { fa(DACH[2]) } else { fa(DACH[rnd.wahl(6)]) }
+    let br_ = fa(BRAUN[rnd.wahl(3)])
+    let alm = bad || (!holz && t == 0 && h > 4.6 && rnd.neu() < 0.42)
+    let laden: f64 = if bad { 1.0 } else if !holz && rnd.neu() < 0.5 { 1.0 + rnd.wahl(3).to_f64() } else { 0.0 }
+    let ka: f64 = if holz { 1.0 } else if alm { 5.0 } else { 0.0 }
+    let unten = z - (if holz { 0.4 } else { 2.5 })
+    let best: f64 = 0.0
+    let r = Achse { x: 1.0, z: 0.0 }
+    let flaeche: f64 = 0.0
+    for i in 0..n {
+        let c = (i + 1) % n
+        let (ax, az, cx, cz) = (p[i * 2], p[i * 2 + 1], p[c * 2], p[c * 2 + 1])
+        let L = hypot(cx - ax, cz - az)
+        let nf = if holz { 0.0 } else { max(0.0, floor((L - 0.7) / 2.9)) }
+        let o = (L - nf * 2.9) / 2.0
+        k.vier(v3(ax, unten, az), v3(cx, unten, cz), v3(cx, z + h, cz), v3(ax, z + h, az), wd, [-o, unten - z, L - o, unten - z, L - o, h, -o, h], [ka, nf + laden * 100.0, h])
+        if L > best { best = L
+            r = Achse { x: (cx - ax) / L, z: (cz - az) / L } }
+        flaeche += ax * cz - cx * az
+    }
+    let a0: f64 = 1e9
+    let a1: f64 = -1e9
+    let b0: f64 = 1e9
+    let b1: f64 = -1e9
+    for i in 0..n { let a = p[i * 2] * r.x + p[i * 2 + 1] * r.z
+        let c = -p[i * 2] * r.z + p[i * 2 + 1] * r.x
+        a0 = min(a0, a)
+        a1 = max(a1, a)
+        b0 = min(b0, c)
+        b1 = max(b1, c) }
+    if a1 - a0 < b1 - b0 { r = Achse { x: -r.z, z: r.x }
+        let (o0, o1) = (a0, a1)
+        a0 = b0
+        a1 = b1
+        b0 = -o1
+        b1 = -o0 }
+    let ue = if holz { 0.35 } else { 0.95 }
+    let br = b1 - b0
+    let voll = abs(flaeche) / 2.0 / ((a1 - a0) * br)
+    let m = (b0 + b1) / 2.0
+    if voll > 0.60 && br < 26.0 {
+        let st = if holz { 0.62 } else if alm { 0.46 } else { 0.60 }
+        let hr = br * 0.5 * st
+        let y1 = z + h + hr
+        let y0 = z + h - ue * st
+        let sl = hypot(br / 2.0 + ue, y1 - y0)
+        let LA = a1 - a0 + 2.0 * ue
+        let e: [V3; 6] = [r.p(a0 - ue, b0 - ue, y0), r.p(a1 + ue, b0 - ue, y0), r.p(a1 + ue, b1 + ue, y0), r.p(a0 - ue, b1 + ue, y0), r.p(a0 - ue, m, y1), r.p(a1 + ue, m, y1)]
+        let D: [f64; 3] = [2.0, if holz && rnd.neu() < 0.5 { 1.0 } else { 0.0 }, 0.0]
+        k.vier(e[0], e[4], e[5], e[1], d, [0.0, 0.0, 0.0, sl, LA, sl, LA, 0.0], D)
+        k.vier(e[2], e[5], e[4], e[3], d, [LA, 0.0, LA, sl, 0.0, sl, 0.0, 0.0], D)
+        let dick = v3(0.0, if holz { -0.10 } else { -0.20 }, 0.0)
+        let rand = if holz { v3(0.13, 0.09, 0.06) } else { br_ }
+        for (i, q) in [(0u64, 1u64), (2, 3), (0, 4), (4, 3), (1, 5), (5, 2)] { k.vier(e[i].plus(dick), e[q].plus(dick), e[q], e[i], rand, OHNE, GLATT) }
+        k.vier(e[0].plus(dick), e[1].plus(dick), e[5].plus(dick), e[4].plus(dick), rand, OHNE, GLATT)
+        k.vier(e[3].plus(dick), e[4].plus(dick), e[5].plus(dick), e[2].plus(dick), rand, OHNE, GLATT)
+        if !holz {
+            for c in [b0 - ue, b1 + ue] { k.kiste(r, a0 - ue, a1 + ue, c - 0.07, c + 0.07, y0 - 0.13, y0 + 0.01, v3(0.20, 0.15, 0.12), GLATT) }
+            let nl = b0 - ue
+            let nr = b1 + ue
+            if br > 8.0 && a1 - a0 > 9.0 && !alm && rnd.neu() < 0.45 {
+                let ab: u64 = if rnd.neu() < 0.5 { 1 } else { 2 }
+                for si in 0..ab { let sd: f64 = if si == 0 { -1.0 } else { 1.0 }
+                    let nn = max(1.0, floor((a1 - a0) / 6.0))
+                    for q_ in 0..nn.to_u64() {
+                        let a = a0 + (a1 - a0) * (q_.to_f64() + 0.5) / nn
+                        let c0 = m + sd * (br / 2.0 - 0.9)
+                        let c1 = m + sd * (br / 2.0 - 0.9 - 1.6 / st)
+                        let yb = neigung(y0, c0, m, nl, nr, st)
+                        let y3 = neigung(y0, c1, m, nl, nr, st)
+                        let w2: f64 = 0.85
+                        k.vier(r.p(a - w2, c0, yb - 0.1), r.p(a + w2, c0, yb - 0.1), r.p(a + w2, c0, yb + 1.25), r.p(a - w2, c0, yb + 1.25), wd, [0.6, 0.72, 2.3, 0.72, 2.3, 2.3, 0.6, 2.3], [0.0, 1.0, 99.0])
+                        for q in [-w2, w2] { k.tri(r.p(a + q, c0, yb - 0.1), r.p(a + q, c0, yb + 1.25), r.p(a + q, c1, y3), wd, [-1.0; 6], GLATT) }
+                        let yt = y3 + 0.12
+                        k.vier(r.p(a - w2 - 0.25, c0 + sd * 0.3, yb + 1.22), r.p(a + w2 + 0.25, c0 + sd * 0.3, yb + 1.22), r.p(a + w2 + 0.25, c1, yt), r.p(a - w2 - 0.25, c1, yt), d, [0.0, 0.0, 2.2, 0.0, 2.2, 2.0, 0.0, 2.0], D)
+                        k.vier(r.p(a - w2 - 0.25, c0 + sd * 0.3, yb + 1.10), r.p(a + w2 + 0.25, c0 + sd * 0.3, yb + 1.10), r.p(a + w2 + 0.25, c0 + sd * 0.3, yb + 1.22), r.p(a - w2 - 0.25, c0 + sd * 0.3, yb + 1.22), rand, OHNE, GLATT)
+                    } }
+            } else if br > 6.0 && rnd.neu() < 0.16 {
+                let sd: f64 = if (r.x > 0.0) == (rnd.neu() < 0.8) { 1.0 } else { -1.0 }
+                let c0 = m + sd * (br / 2.0 - 0.5)
+                let c1 = m + sd * (br * 0.12)
+                let l = min(a1 - a0 - 1.5, 4.0 + rnd.neu() * 6.0)
+                let a = (a0 + a1) / 2.0
+                let h0 = neigung(y0, c0, m, nl, nr, st)
+                let h1 = neigung(y0, c1, m, nl, nr, st)
+                let L = hypot(c0 - c1, h0 - h1)
+                k.vier(r.p(a - l / 2.0, c0, h0 + 0.09), r.p(a + l / 2.0, c0, h0 + 0.09), r.p(a + l / 2.0, c1, h1 + 0.09), r.p(a - l / 2.0, c1, h1 + 0.09), v3(0.02, 0.03, 0.05), [0.0, 0.0, l, 0.0, l, L, 0.0, L], [7.0, 0.0, 0.0])
+            }
+        }
+        let ga: [f64; 3] = [if holz || alm { 1.0 } else { 0.0 }, 0.0, 99.0]
+        let gw = if alm { br_ } else { wd }
+        k.tri(r.p(a0, b0, z + h), r.p(a0, b1, z + h), r.p(a0, m, y1 - 0.1), gw, [0.0, h, br, h, br / 2.0, h + hr], ga)
+        k.tri(r.p(a1, b0, z + h), r.p(a1, m, y1 - 0.1), r.p(a1, b1, z + h), gw, [0.0, h, br / 2.0, h + hr, br, h], ga)
+        if holz && br > 3.2 {
+            let q0 = r.p(a0 - 6.0, m, 0.0)
+            let q1 = r.p(a1 + 6.0, m, 0.0)
+            let v: f64 = if w.hoehe(q0.x, q0.z) < w.hoehe(q1.x, q1.z) { -1.0 } else { 1.0 }
+            let a = (if v < 0.0 { a0 } else { a1 }) + v * 0.04
+            let t2 = min(1.75, br * 0.36)
+            let yo = z + min(h - 0.15, 2.9)
+            let yu = unten
+            let leis = v3(0.10, 0.065, 0.04)
+            let q2 = r.p(a + v * 3.0, m, 0.0)
+            if w.hoehe(q2.x, q2.z) < 0.3 {
+                k.vier(r.p(a, m - t2, yu), r.p(a, m + t2, yu), r.p(a, m + t2, yo), r.p(a, m - t2, yo), v3(0.022, 0.017, 0.013), OHNE, GLATT)
+                for sd in [-1.0f64, 1.0] {
+                    let c0 = m + sd * t2
+                    let c1 = m + sd * t2 * (if rnd.neu() < 0.6 { 0.02 } else { 0.55 })
+                    k.vier(r.p(a + v * 0.05, c0, yu + 0.35), r.p(a + v * 0.05, c1, yu + 0.35), r.p(a + v * 0.05, c1, yo), r.p(a + v * 0.05, c0, yo), wd.mal(0.8), [0.0, 0.0, t2, 0.0, t2, yo - yu, 0.0, yo - yu], [1.0, 0.0, 99.0])
+                    k.kiste(r, a - 0.05, a + 0.12 * v, min(c0, c0 + sd * 0.16), max(c0, c0 + sd * 0.16), yu, yo + 0.16, leis, GLATT)
+                }
+                k.kiste(r, a - 0.05, a + 0.12 * v, m - t2 - 0.16, m + t2 + 0.16, yo, yo + 0.18, leis, GLATT)
+            }
+        }
+        if !holz && br > 5.0 {
+            if rnd.neu() < 0.75 {
+                let a = a0 + (a1 - a0) * (0.25 + 0.5 * rnd.neu())
+                let c = m + br * 0.12 * (if rnd.neu() < 0.5 { -1.0 } else { 1.0 })
+                k.kiste(r, a - 0.32, a + 0.32, c - 0.32, c + 0.32, y1 - br * 0.12 * st - 0.6, y1 + 0.75, v3(0.52, 0.44, 0.38), GLATT)
+                k.kiste(r, a - 0.42, a + 0.42, c - 0.42, c + 0.42, y1 + 0.75, y1 + 0.85, v3(0.22, 0.21, 0.20), GLATT)
+            }
+            if h > 4.9 && br > 6.2 && br < 18.0 && rnd.neu() < (if alm { 0.9 } else { 0.5 }) {
+                let q0 = r.p(a0 - 9.0, m, 0.0)
+                let q1 = r.p(a1 + 9.0, m, 0.0)
+                let v: f64 = if w.hoehe(q0.x, q0.z) < w.hoehe(q1.x, q1.z) { -1.0 } else { 1.0 }
+                let i = if v < 0.0 { a0 } else { a1 }
+                let y = z + 2.78
+                let c0 = b0 + 0.35
+                let c1 = b1 - 0.35
+                k.kiste(r, min(i, i + v * 1.35), max(i, i + v * 1.35), c0, c1, y - 0.18, y, br_, GLATT)
+                let GE: [f64; 3] = [1.0, 0.0, 99.0]
+                let a = i + v * 1.33
+                for x in [a, a - v * 0.05] { k.vier(r.p(x, c0, y + 0.06), r.p(x, c1, y + 0.06), r.p(x, c1, y + 0.95), r.p(x, c0, y + 0.95), br_, [0.0, 0.0, c1 - c0, 0.0, c1 - c0, 0.9, 0.0, 0.9], GE) }
+                for c in [c0, c1] { k.vier(r.p(i, c, y + 0.06), r.p(a, c, y + 0.06), r.p(a, c, y + 0.95), r.p(i, c, y + 0.95), br_, [0.0, 0.0, 1.3, 0.0, 1.3, 0.9, 0.0, 0.9], GE) }
+                k.kiste(r, a - 0.07, a + 0.07, c0, c1, y + 0.93, y + 1.02, br_, GLATT)
+                if alm { k.kiste(r, a + v * 0.08 - 0.1, a + v * 0.10 + 0.1, c0 + 0.3, c1 - 0.3, y + 0.78, y + 1.12, v3(0.10, 0.17, 0.05), [6.0, 0.0, 0.0]) }
+            }
+        }
+    } else {
+        let dr = dreiecke(p)
+        for i in 0..dr.len() / 3 { let (a, b, c) = (dr[i * 3], dr[i * 3 + 1], dr[i * 3 + 2])
+            k.tri(v3(p[a * 2], z + h, p[a * 2 + 1]), v3(p[b * 2], z + h, p[b * 2 + 1]), v3(p[c * 2], z + h, p[c * 2 + 1]), v3(0.30, 0.29, 0.28), [-1.0; 6], GLATT) }
+        for i in 0..n { let c = (i + 1) % n
+            k.vier(v3(p[i * 2], z + h - 0.05, p[i * 2 + 1]), v3(p[c * 2], z + h - 0.05, p[c * 2 + 1]), v3(p[c * 2], z + h + 0.35, p[c * 2 + 1]), v3(p[i * 2], z + h + 0.35, p[i * 2 + 1]), v3(0.42, 0.41, 0.40), OHNE, GLATT) }
+    }
+    if t == 2 {
+        // Kirchturm
+        let cx = a0 + 3.0
+        let q: f64 = 2.4
+        let H = z + h + 16.0
+        k.kiste(r, cx - q, cx + q, m - q, m + q, z, H, v3(0.78, 0.76, 0.70), GLATT)
+        let e: [V3; 4] = [r.p(cx - q * 1.12, m - q * 1.12, H), r.p(cx + q * 1.12, m - q * 1.12, H), r.p(cx + q * 1.12, m + q * 1.12, H), r.p(cx - q * 1.12, m + q * 1.12, H)]
+        for i in 0u64..4 { k.tri(e[i], e[(i + 1) % 4], r.p(cx, m, H + 10.0), v3(0.10, 0.16, 0.13), [-1.0; 6], GLATT) }
+        k.kiste(r, cx - q - 0.02, cx + q + 0.02, m - 0.55, m + 0.55, H - 4.2, H - 2.2, v3(0.05, 0.05, 0.05), GLATT)
+        k.kiste(r, cx - 0.55, cx + 0.55, m - q - 0.02, m + q + 0.02, H - 4.2, H - 2.2, v3(0.05, 0.05, 0.05), GLATT)
+    }
+}
+fn neigung(y0: f64, c: f64, m: f64, nl: f64, nr: f64, st: f64) -> f64 { y0 + abs(c - (if c < m { nl } else { nr })) * st }
+fn Bau.steg(mut k: Bau, q: [f64], flaeche: bool) {
+    let n = q.len() / 2
+    let br = if flaeche { 0.5 } else { 0.9 }
+    let col = v3(0.36, 0.31, 0.25)
+    let y: f64 = 0.72
+    let pf = v3(0.22, 0.18, 0.14)
+    for i in 0..n - 1 {
+        let (ax, az, cx, cz) = (q[i * 2], q[i * 2 + 1], q[i * 2 + 2], q[i * 2 + 3])
+        let L = hypot(cx - ax, cz - az)
+        if L < 0.1 { continue }
+        let tx = (cx - ax) / L
+        let tz = (cz - az) / L
+        let nx = -tz * br
+        let nz = tx * br
+        let e: [V3; 4] = [v3(ax - nx, y, az - nz), v3(cx - nx, y, cz - nz), v3(cx + nx, y, cz + nz), v3(ax + nx, y, az + nz)]
+        let u = v3(0.0, -0.16, 0.0)
+        k.tri(e[0], e[2], e[1], col, [0.0, -5.0, L, -5.0, L, -5.0], [3.0, 0.0, 0.0])
+        k.tri(e[0], e[3], e[2], col, [0.0, -5.0, 0.0, -5.0, L, -5.0], [3.0, 0.0, 0.0])
+        for a in 0u64..4 { let l = (a + 1) % 4
+            k.vier(e[a].plus(u), e[l].plus(u), e[l], e[a], col, OHNE, GLATT) }
+        let d: f64 = 1.0
+        while d < L { for sd in [-1.0f64, 1.0] {
+                let x = ax + tx * d + nx * sd * 0.9
+                let z = az + tz * d + nz * sd * 0.9
+                let o = y + (if d < 5.0 { 0.5 } else { 0.0 })
+                let s: f64 = 0.11
+                let Q: [(f64, f64); 4] = [(x - s, z - s), (x + s, z - s), (x + s, z + s), (x - s, z + s)]
+                for i4 in 0u64..4 { let (vx, vz) = Q[i4]
+                    let (wx, wz) = Q[(i4 + 1) % 4]
+                    k.vier(v3(vx, -3.0, vz), v3(wx, -3.0, wz), v3(wx, o, wz), v3(vx, o, vz), pf, OHNE, GLATT) }
+            }
+            d += 4.0 }
+    }
+    if flaeche && n > 3 { let p = q[0..n * 2 - 2]
+        let dr = dreiecke(p)
+        for i in 0..dr.len() / 3 { let (a, b, c) = (dr[i * 3], dr[i * 3 + 1], dr[i * 3 + 2])
+            k.tri(v3(p[a * 2], 0.73, p[a * 2 + 1]), v3(p[b * 2], 0.73, p[b * 2 + 1]), v3(p[c * 2], 0.73, p[c * 2 + 1]), col, [-1.0; 6], GLATT) } }
+}
+fn punkte(v: std.json.Value) -> Vec<f64> { let p: Vec<f64> = []
+    for i in 0..v.len() { if v.at_view(i) is .Some(q) { p.push(jat(q, 0))
+        p.push(-jat(q, 1)) } }
+    p }
+/// world.json: Haeuser, Stege, Orte, Uferlinie
+pub fn Welt.lies_karte(mut w: Welt, d: [u8]) needs { G } {
+    if (try std.json.Value.parse_bytes(d)).ok() is .Some(j) {
+        if j.get_view("buildings") is .Some(l) { for i in 0..l.len() { if l.at_view(i) is .Some(b) { if b.get_view("p") is .Some(p) { w.haeuser.push(Haus { p: punkte(p), z: jf(b, "z", 0.0), h: jf(b, "h", 3.0), t: ju(b, "t", 0) }) } } } }
+        if j.get_view("piers") is .Some(l) { for i in 0..l.len() { if l.at_view(i) is .Some(b) { if b.get_view("p") is .Some(p) { w.stege.push(Steg { p: punkte(p), a: ju(b, "a", 0) == 1 }) } } } }
+        if j.get_view("places") is .Some(l) { for i in 0..l.len() { if l.at_view(i) is .Some(b) { w.plaetze.push(Platz { n: js(b, "n"), k: js(b, "k"), x: jf(b, "x", 0.0), z: -jf(b, "y", 0.0) }) } } }
+        if j.get_view("shore") is .Some(l) { for i in 0..l.len() { if l.at_view(i) is .Some(b) { w.seen.push(punkte(b)) } } }
+    }
+    let e: Vec<(u32, u32)> = []
+    for i in 0..w.haeuser.len() {
+        let x0: f64 = 1e9
+        let x1: f64 = -1e9
+        let z0: f64 = 1e9
+        let z1: f64 = -1e9
+        for k in 0..w.haeuser[i].p.len() / 2 { let x = w.haeuser[i].p[k * 2]
+            let z = w.haeuser[i].p[k * 2 + 1]
+            x0 = min(x0, x)
+            x1 = max(x1, x)
+            z0 = min(z0, z)
+            z1 = max(z1, z) }
+        let a0 = max(floor((x0 + 12999.0) / 50.0), 0.0).to_u64()
+        let a1 = min(floor((x1 + 13001.0) / 50.0), 519.0).to_u64()
+        let b0 = max(floor((z0 + 13999.0) / 50.0), 0.0).to_u64()
+        let b1 = min(floor((z1 + 14001.0) / 50.0), 559.0).to_u64()
+        for b in b0..b1 + 1 { for a in a0..a1 + 1 { e.push(((b * 520 + a).to_u32(), i.to_u32())) } }
+    }
+    w.hg.fuelle(e)
+    let e2: Vec<(u32, u32)> = []
+    for i in 0..w.stege.len() { for k in 0..w.stege[i].p.len() / 2 - 1 {
+        let x = w.stege[i].p[k * 2]
+        let z = w.stege[i].p[k * 2 + 1]
+        let c = w.sg.zelle(x, z)
+        if c != 99999999 { e2.push((c.to_u32(), (w.sl.len() / 4).to_u32())) }
+        for q in 0u64..4 { w.sl.push(w.stege[i].p[k * 2 + q]) } } }
+    w.sg.fuelle(e2)
+}
+pub fn Welt.baue_haeuser(mut w: Welt) needs { G } {
+    let bs: Vec<Bau> = []
+    let wo: std.Map<u64, u64> = std.Map.new()
+    let rnd = zufall(5)
+    for i in 0..w.haeuser.len() {
+        let x = w.haeuser[i].p[0]
+        let z = w.haeuser[i].p[1]
+        if x < -2640.0 && x > -2720.0 && z < -4796.0 && z > -4920.0 { continue }
+        let k = baustelle(mut bs, mut wo, x, z)
+        w.haus(mut bs[k], w.haeuser[i].p, w.haeuser[i].z, w.haeuser[i].h, w.haeuser[i].t, mut rnd)
+    }
+    for i in 0..w.stege.len() { let k = baustelle(mut bs, mut wo, w.stege[i].p[0], w.stege[i].p[1])
+        bs[k].steg(w.stege[i].p, w.stege[i].a) }
+    for k in 0..bs.len() {
+        let vb = G.puffer_u(PUF, bs[k].v, FEST)
+        let vao = G.vao()
+        G.attr(0, vb, 3, F32, 0, 0, 36, 0, 0)
+        G.attr(1, vb, 4, I16, 0, 1, 36, 12, 0)
+        G.attr(2, vb, 4, U8, 1, 0, 36, 20, 0)
+        G.attr(3, vb, 2, F32, 0, 0, 36, 24, 0)
+        G.attr(4, vb, 2, I16, 0, 1, 36, 32, 0)
+        let vs = G.vao()
+        G.attr(0, vb, 3, F32, 0, 0, 36, 0, 0)
+        w.gruppen.push(Gruppe { vao, vs, n: (bs[k].v.len() / 9).to_u32(), x: bs[k].ox, y: (bs[k].lo + bs[k].hi) / 2.0, z: bs[k].oz, r: hypot(bs[k].r, (bs[k].hi - bs[k].lo) / 2.0) })
+    }
+    G.vao_an(0)
+}
+
+// ---------- Uferbewuchs
+/// Uferpunkte aus dem 2-m-Gelaende (Vorzeichenwechsel der Hoehe): x, z, Richtung zum Land
+pub fn Welt.linie(mut w: Welt) {
+    for f in 0..w.fein.len() {
+        let X = -13000.0 + w.fein[f].ix.to_f64() * 256.0
+        let Y = -14000.0 + w.fein[f].iy.to_f64() * 256.0
+        let o = f * 16641
+        for j in 1u64..128 { for i in 1u64..128 {
+            let k = o + j * 129 + i
+            let a = w.fh[k]
+            let b = w.fh[k + 1]
+            let c = w.fh[k + 129]
+            if (a > 0) == (b > 0) && (a > 0) == (c > 0) { continue }
+            let gx = (w.fh[k + 1].to_i32() - w.fh[k - 1].to_i32()).to_f64()
+            let gz = (w.fh[k + 129].to_i32() - w.fh[k - 129].to_i32()).to_f64()
+            let l0 = hypot(gx, gz)
+            let l = if l0 == 0.0 { 1.0 } else { l0 }
+            let t: f64 = 0.0
+            let s: f64 = 0.0
+            let af = a.to_f64()
+            if (a > 0) != (b > 0) { t = af / (af - b.to_f64()) } else { s = af / (af - c.to_f64()) }
+            for q in [X + (i.to_f64() + t) * 2.0, Y + (j.to_f64() + s) * 2.0, gx / l, gz / l] { w.lin.push(q) }
+        } }
+    }
+}
+fn hasch(a: f64, b: f64) -> f64 { let s = sin(a * 127.1 + b * 311.7) * 43758.5453
+    s - floor(s) }
+pub fn flecken(x: f64, z: f64) -> f64 {
+    let i = floor(x)
+    let j = floor(z)
+    let a = x - i
+    let b = z - j
+    let u = a * a * (3.0 - 2.0 * a)
+    let v = b * b * (3.0 - 2.0 * b)
+    (hasch(i, j) * (1.0 - u) + hasch(i + 1.0, j) * u) * (1.0 - v) + (hasch(i, j + 1.0) * (1.0 - u) + hasch(i + 1.0, j + 1.0) * u) * v
+}
+fn badeplatz(x: f64, z: f64) -> bool { (x + 2806.7 > -26.0 && x + 2806.7 < 16.0 && z - 3373.7 > -34.0 && z - 3373.7 < 12.0) || hypot(x + 2680.0, z + 4858.0) < 78.0 }
+fn ohne_bad(P: Vec<f64>) -> Vec<f64> { let a: Vec<f64> = []
+    for i in 0..P.len() / 4 { if !badeplatz(P[i * 4], P[i * 4 + 2]) { for q in 0u64..4 { a.push(P[i * 4 + q]) } } }
+    a }
+/// Instanzen nach Zellen geordnet anlegen; je = Werte je Instanz (4 oder 5)
+fn Welt.zellen(P: Vec<f64>, je: u64, g: f64) -> Vec<Vec<f64>> {
+    let wo: std.Map<u64, u64> = std.Map.new()
+    let aus: Vec<Vec<f64>> = []
+    for i in 0..P.len() / je {
+        let k = (max(floor((P[i * je] + 13000.0) / g), 0.0) + 1000.0 * max(floor((P[i * je + 2] + 14000.0) / g), 0.0)).to_u64()
+        let n: u64 = 0
+        if wo.lookup(k) is .Some(q) { n = q } else { n = aus.len()
+            aus.push([])
+            let _ = wo.put(k, n) }
+        for q in 0..je { aus[n].push(P[i * je + q]) }
+    }
+    aus
+}
+fn zelle_mitte(v: Vec<f64>, je: u64) -> (f64, f64, f64, f64) {
+    let n = v.len() / je
+    let x: f64 = 0.0
+    let y: f64 = 0.0
+    let z: f64 = 0.0
+    for i in 0..n { x += v[i * je]
+        y += v[i * je + 1]
+        z += v[i * je + 2] }
+    let nf = n.to_f64()
+    x = std.f64.round(x / nf)
+    y = std.f64.round(y / nf)
+    z = std.f64.round(z / nf)
+    let r: f64 = 0.0
+    for i in 0..n { r = max(r, hypot3(v[i * je] - x, v[i * je + 1] - y, v[i * je + 2] - z)) }
+    (x, y, z, r)
+}
+fn Welt.verteile(mut w: Welt, P: Vec<f64>, vb: u32, ib: u32, idx: u32, was: u32, weit: f64) needs { G } {
+    let Zn = Welt.zellen(P, 4, 400.0)
+    for v in Zn {
+        let (x, y, z, r) = zelle_mitte(v, 4)
+        let d: Vec<f32> = []
+        for i in 0..v.len() / 4 { d.push((v[i * 4] - x).to_f32())
+            d.push((v[i * 4 + 1] - y).to_f32())
+            d.push((v[i * 4 + 2] - z).to_f32())
+            d.push(v[i * 4 + 3].to_f32()) }
+        let vi = G.puffer_f(PUF, d, FEST)
+        let vao = G.vao()
+        let sch: u32 = if was == 1 { 24 } else { 12 }
+        G.attr(0, vb, 3, F32, 0, 0, sch, 0, 0)
+        if was == 1 { G.attr(1, vb, 3, F32, 0, 0, sch, 12, 0) }
+        G.attr(2, vi, 4, F32, 0, 0, 16, 0, 1)
+        G.index(ib)
+        w.ufer.push(Zelle { vao, n: (v.len() / 4).to_u32(), idx, x, y, z, r: r + 3.0, weit, was })
+    }
+    G.vao_an(0)
+}
+/// Steinform: verbeulte Kugel aus unterteiltem Ikosaeder
+fn steinform() -> (Vec<f32>, Vec<u32>) {
+    let t = (1.0 + sqrt(5.0)) / 2.0
+    let P: Vec<V3> = []
+    for (a, b, c) in [(-1.0f64, t, 0.0f64), (1.0, t, 0.0), (-1.0, -t, 0.0), (1.0, -t, 0.0), (0.0, -1.0, t), (0.0, 1.0, t), (0.0, -1.0, -t), (0.0, 1.0, -t), (t, 0.0, -1.0), (t, 0.0, 1.0), (-t, 0.0, -1.0), (-t, 0.0, 1.0)] { P.push(v3(a, b, c).norm()) }
+    let I: Vec<u32> = [0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8, 3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1]
+    for s in 0u64..2 {
+        let m: std.Map<u64, u32> = std.Map.new()
+        let N: Vec<u32> = []
+        for f in 0..I.len() / 3 {
+            let e: [u32; 3] = [I[f * 3], I[f * 3 + 1], I[f * 3 + 2]]
+            let h: [u32; 3] = [0; 3]
+            for q in 0u64..3 { let a = e[q].to_u64()
+                let b = e[(q + 1) % 3].to_u64()
+                let k = if a < b { a * 65536 + b } else { b * 65536 + a }
+                if m.lookup(k) is .Some(z) { h[q] = z } else { h[q] = P.len().to_u32()
+                    P.push(P[a].plus(P[b]).norm())
+                    let _ = m.put(k, h[q]) } }
+            for q in [e[0], h[0], h[2], e[1], h[1], h[0], e[2], h[2], h[1], h[0], h[1], h[2]] { N.push(q) }
+        }
+        I = move N
+    }
+    for i in 0..P.len() { let v = P[i]
+        let f = 1.0 + 0.20 * sin(v.x * 3.1 + 1.0) * sin(v.y * 2.7 + 0.4) + 0.13 * sin(v.z * 5.3 + v.x * 4.1) + 0.05 * sin(v.y * 11.0 + v.z * 9.0)
+        P[i] = v3(v.x * f, v.y * f * 0.62, v.z * f) }
+    let N: Vec<V3> = Vec.filled(P.len(), V3 {})
+    for f in 0..I.len() / 3 { let (a, b, c) = (I[f * 3].to_u64(), I[f * 3 + 1].to_u64(), I[f * 3 + 2].to_u64())
+        let n = P[b].minus(P[a]).kreuz(P[c].minus(P[a]))
+        for q in [a, b, c] { N[q] = N[q].plus(n) } }
+    let V: Vec<f32> = []
+    for i in 0..P.len() { let n = N[i].norm()
+        for q in [P[i].x, P[i].y, P[i].z, n.x, n.y, n.z] { V.push(q.to_f32()) } }
+    (V, I)
+}
+/// Halme: gebogene Streifen; ho = Hoehenstufen
+fn halme(n: u64, gras: bool) -> (Vec<f32>, Vec<u32>) {
+    let V: Vec<f32> = []
+    let I: Vec<u32> = []
+    for i in 0..n {
+        let f = i.to_f64()
+        let a = f * 2.4
+        let r = if gras { 0.02 + 0.05 * (i % 4).to_f64() / 3.0 } else { 0.06 + 0.24 * sqrt(f / n.to_f64()) }
+        let x = cos(a) * r
+        let z = sin(a) * r
+        let b = (V.len() / 3).to_u32()
+        if gras {
+            let h = 0.55 + 0.45 * (i * 7 % 8).to_f64() / 7.0
+            let k = cos(a * 1.7) * 0.10
+            let l = sin(a * 1.7) * 0.10
+            let c = cos(a + 1.0) * 0.006
+            let s = sin(a + 1.0) * 0.006
+            for q in [x - c, 0.0, z - s, x + c, 0.0, z + s, x + k * 0.4 - c * 0.7, h * 0.6, z + l * 0.4 - s * 0.7, x + k * 0.4 + c * 0.7, h * 0.6, z + l * 0.4 + s * 0.7, x + k, h, z + l] { V.push(q.to_f32()) }
+            for q in [0u32, 1, 2, 1, 3, 2, 2, 3, 4] { I.push(b + q) }
+        } else {
+            let h = 0.62 + 0.38 * (i * 7 % n).to_f64() / n.to_f64()
+            let kx = cos(a * 1.7) * 0.26
+            let kz = sin(a * 1.7) * 0.26
+            let c = cos(a + 1.0) * 0.011
+            let s = sin(a + 1.0) * 0.011
+            for (t, q) in [(0.0f64, 1.0f64), (0.45, 1.0), (0.8, 0.8), (1.0, 0.12)] { for w in [x + kx * t * t - c * q, h * t, z + kz * t * t - s * q, x + kx * t * t + c * q, h * t, z + kz * t * t + s * q] { V.push(w.to_f32()) } }
+            for k in 0u32..3 { let e = b + k * 2
+                for q in [e, e + 1, e + 2, e + 1, e + 3, e + 2] { I.push(q) } }
+        }
+    }
+    (V, I)
+}
+pub fn Welt.baue_ufer(mut w: Welt) needs { G } {
+    w.linie()
+    let rnd = zufall(77)
+    let S: Vec<f64> = []
+    let R: Vec<f64> = []
+    let B: Vec<f64> = []
+    let nr: u64 = if w.mobil { 3 } else { 7 }
+    let ns: u64 = if w.mobil { 1 } else { 3 }
+    let ws: f64 = if w.mobil { 0.45 } else { 1.0 }
+    for i in 0..w.lin.len() / 4 {
+        let (x, z, nx, nz) = (w.lin[i * 4], w.lin[i * 4 + 1], w.lin[i * 4 + 2], w.lin[i * 4 + 3])
+        let an = w.steg_ab(x, z) < 7.0
+        let haus = w.im_haus(x + nx * 9.0, z + nz * 9.0, 0.0) || w.im_haus(x + nx * 3.0, z + nz * 3.0, 0.0)
+        if flecken(x / 38.0 + 9.0, z / 38.0) > 0.70 && !an && !haus { for k in 0..nr {
+            let d = -4.5 + rnd.neu() * 5.0
+            let q = (rnd.neu() - 0.5) * 1.8
+            let X = x + nx * d - nz * q
+            let Y = z + nz * d + nx * q
+            let h = w.boden(X, Y)
+            if h > -1.0 && h < 0.5 { for e in [X, h - 0.05, Y, 1.3 + rnd.neu() * 1.1] { R.push(e) } } } }
+        if rnd.neu() < ws { for k in 0..ns {
+            let d = (rnd.neu() + rnd.neu() - 1.0) * 2.6
+            let X = x + nx * d + (rnd.neu() - 0.5) * 1.6
+            let Y = z + nz * d + (rnd.neu() - 0.5) * 1.6
+            let g = 0.08 + 0.42 * pow(rnd.neu(), 4.0)
+            if g > 0.14 && w.steg_ab(X, Y) < 1.6 { continue }
+            for e in [X, w.boden(X, Y) + g * 0.12, Y, g] { S.push(e) } } }
+        if flecken(x / 22.0, z / 22.0 + 40.0) > 0.56 && rnd.neu() < 0.5 && !an {
+            let d = 1.6 + rnd.neu() * 3.6
+            let X = x + nx * d
+            let Y = z + nz * d
+            let h = w.boden(X, Y)
+            if h > 0.15 && !w.im_haus(X, Y, 0.0) { for e in [X, h, Y, 1.2 + rnd.neu() * 2.6] { B.push(e) } } }
+    }
+    // Badeplatz: Hecke an der Strasse, keine wilden Buesche und kein Schilf auf Deck und Terrassen
+    B = ohne_bad(B)
+    R = ohne_bad(R)
+    let he: [(f64, f64); 5] = [(39.0, -42.2), (32.3, -31.4), (23.9, -15.5), (20.0, -3.9), (17.8, 7.3)]
+    for k in 0u64..4 { let t: f64 = 0.0
+        while t < 1.0 { let (ax, az) = he[k]
+            let (bx, bz) = he[k + 1]
+            let x = -2806.7 + mix(ax, bx, t) - 1.2
+            let z = 3373.7 + mix(az, bz, t)
+            for e in [x, w.boden(x, z), z, 1.7 + rnd.neu() * 0.5] { B.push(e) }
+            t += 0.075 } }
+    w.buesche = move B
+    let (sv, si) = steinform()
+    let vb = G.puffer_f(PUF, sv, FEST)
+    let ib = G.puffer_u(IDX, si, FEST)
+    w.verteile(S, vb, ib, si.len().to_u32(), 1, if w.mobil { 260.0 } else { 620.0 })
+    let (hv, hi) = halme(if w.mobil { 7 } else { 13 }, false)
+    let vb2 = G.puffer_f(PUF, hv, FEST)
+    let ib2 = G.puffer_u(IDX, hi, FEST)
+    w.verteile(R, vb2, ib2, hi.len().to_u32(), 2, if w.mobil { 300.0 } else { 800.0 })
+}
+/// Baeume (Laserscan) und Buesche in Zellen
+pub fn Welt.baue_baeume(mut w: Welt, d: [u8], arten: [u8]) needs { G, W } {
+    let n0 = d.len() / 16
+    let P: Vec<f64> = []
+    P.reserve(n0 * 5)
+    for i in 0..n0 {
+        if w.mobil && i % 2 != 0 && i + 60 < n0 && (arten[i] & 15) <= 9 { continue }
+        P.push(lf(d, i * 16).to_f64())
+        P.push(lf(d, i * 16 + 8).to_f64())
+        P.push(-lf(d, i * 16 + 4).to_f64())
+        P.push(lf(d, i * 16 + 12).to_f64())
+        P.push(arten[i].to_f64())
+    }
+    for i in 0..w.buesche.len() / 4 { for q in 0u64..4 { P.push(w.buesche[i * 4 + q]) }
+        P.push(15.0) }
+    let Zn = Welt.zellen(P, 5, if w.mobil { 1500.0 } else { 800.0 })
+    let vb = G.puffer_f(PUF, [-0.5f32, 0.0, 0.5, 0.0, 0.5, 1.0, -0.5, 1.0], FEST)
+    let ib = G.puffer_u(IDX, [0u32, 1, 2, 0, 2, 3], FEST)
+    let rnd = zufall(4711)
+    for v_ in Zn {
+        let v = v_.clone()
+        let n = v.len() / 5
+        // gemischt, damit am Handy ein Anteil weggelassen werden kann
+        let i = n
+        while i > 1 { i -= 1
+            let j = rnd.wahl(i + 1)
+            for q in 0u64..5 { let t = v[i * 5 + q]
+                v[i * 5 + q] = v[j * 5 + q]
+                v[j * 5 + q] = t } }
+        let (x, y, z, r) = zelle_mitte(v, 5)
+        let e: Vec<f32> = []
+        for i in 0..n { for (q, o) in [(0u64, x), (1, y), (2, z), (3, 0.0), (4, 0.0)] { e.push((v[i * 5 + q] - o).to_f32()) } }
+        let vi = G.puffer_f(PUF, e, FEST)
+        let vao = G.vao()
+        G.attr(0, vb, 2, F32, 0, 0, 8, 0, 0)
+        G.attr(1, vi, 4, F32, 0, 0, 20, 0, 1)
+        G.attr(2, vi, 1, F32, 0, 0, 20, 16, 1)
+        G.index(ib)
+        w.wald.push(Zelle { vao, n: n.to_u32(), idx: 6, x, y, z, r: r + 40.0 })
+    }
+    G.vao_an(0)
+    w.s_alt.x = 1e9
+}
+pub fn Welt.baue_gras(mut w: Welt) needs { G, W } {
+    w.gn = if w.mobil { 18000 } else { 90000 }
+    w.gR = if w.mobil { 12.0 } else { 30.0 }
+    for i in 0..w.gn * 2 { w.gr.push(W.zufall() * 2.0 * w.gR) }
+    w.gras = Vec.filled(w.gn * 4, 0.0f32)
+    let (v, i) = halme(8, true)
+    let vb = G.puffer_f(PUF, v, FEST)
+    let ib = G.puffer_u(IDX, i, FEST)
+    w.gb = G.puffer_leer(PUF, (w.gn * 16).to_u32(), LEB)
+    w.gv = G.vao()
+    G.attr(0, vb, 3, F32, 0, 0, 12, 0, 0)
+    G.attr(1, w.gb, 4, F32, 0, 0, 16, 0, 1)
+    G.index(ib)
+    G.vao_an(0)
+}
