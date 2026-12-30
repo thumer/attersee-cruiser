@@ -59,7 +59,7 @@ Dann `http://localhost:8124` öffnen. Nützliche Parameter: `?mobil` zeigt die H
 
 `tools/icon/icon.py` erzeugt alle Symbole aus `icon.svg`.
 
-`tools/platz.py` packt den Badeplatz und die Badegäste (`app/data/platz.bin`, `app/data/leute.bin`) aus den Daten des PC-Spiels im Zweig `hyperreal`; gezeichnet werden sie von `app/platz.js`.
+`tools/platz.py` packt den Badeplatz und die Badegäste (`app/data/platz.bin`, `app/data/leute.bin`) aus den Daten des PC-Spiels im Zweig `hyperreal`; gezeichnet werden sie von `app/platz.js`. Die Schwanenfamilie (`app/data/schwaene.bin`, `app/schwaene.js`) schreibt dort `pc/werkzeug/schwan.py` mit `LEICHT=<Datei>`.
 
 ## Veröffentlichen
 
