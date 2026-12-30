@@ -159,7 +159,7 @@ pub fn Flotte.neu(mut f: Flotte, o: Fb) -> u64 {
     f.liste.len() - 1
 }
 fn Flotte.frei(f: Flotte, w: Welt, x: f64, z: f64, d: f64) -> bool {
-    if w.im_haus(x, z, 0.0) || hypot(x - BAR_X, z - BAR_Z) <= 34.0 { return false }
+    if w.im_haus(x, z, 0.0) || hypot(x - BAR_X, z - BAR_Z) <= 34.0 || hypot(x - BAD_X, z - BAD_Z) <= 260.0 { return false }
     for b in f.liste { if abs(b.x - x) <= d && hypot(b.x - x, b.z - z) <= d { return false } }
     true
 }
@@ -306,7 +306,6 @@ pub fn Flotte.baue(mut f: Flotte, w: Welt) needs { G } {
         let Z = w.lin[i * 4 + 1] - w.lin[i * 4 + 3] * 42.0
         if w.hoehe(X, Z) < -1.6 && f.frei(w, X, Z, 26.0) { let t = f.rnd.neu() * 6.0
             f.inseln.push([X, Z, t]) } }
-    f.inseln.push([BAD_X - 34.0, BAD_Z - 4.0, 0.4])
     // Gaeste der Bar
     let zd: f64 = 1.0
     let r = f.rnd

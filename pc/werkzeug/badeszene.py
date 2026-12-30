@@ -43,7 +43,7 @@ def p_rot2(t, zf, k=m4, gr=1.06, T=15.):
     for sd, x in (('L', 1), ('R', -1)): v |= hand(k, sd, mix((x*.19, -.30, zf+.458/gr+.165) if sd == 'L' else (-.20, -.38, tp+.036), (x*gross, -.40, tp+.19), g), (x*.9, .4, -.7), mix((x*-.15, -1, -.2) if sd == 'L' else (.55, -.85, 0), (x*.05, -.95, .35), g), mix((.1, 0, -1), (-x, 0, -.05), g), .3-.12*g)
     return v, (0, 0, 0)
 gast('rot2', m4, 1.06, (.42, .222, .135), 'schwarz', bad(.60, 5), 'kurz', 0, True, 15., p_rot2, ot+LS*.80-LN*.05, gier(-LS), .458, (), streif((.035, .20, .19), (.62, .55, .36)), .5, mann=1)
-# Griller: steht landeinwaerts vom Kugelgrill und schaut zum See
+# Griller: steht landeinwaerts vom Grill und schaut zum See
 GRO = v3(-2804.15, 2.845, 3366.98); m5 = mensch('male', 63, 1.0, 1.0)
 ZAN = Netz()
 for x in (-1, 1): stange(ZAN, [(x*(.004+.012*q), 0, -.085+.405*p) for p, q in ((0, 0), (.12, .7), (.35, 1.0), (.65, 1.05), (.92, .8), (1, .45))], .0034, 'metall', (.60, .61, .62), 7); klumpen(ZAN, (x*.009, 0, .322), (.0035, .010, .013), 'metall', (.6, .6, .61), 1, 0)
@@ -133,16 +133,33 @@ def p_schwimm(t, zf, k=m13, gr=1.06, T=3.5):
     return v, (0, 0, .0)
 def schwimmhoehe(k=m13, gr=1.06): v, w = p_schwimm(0, 0); H = Lage(k, w).lauf(v); return -(H.H['kopf'][2])*gr-.015
 gast('schwimmer', m13, 1.06, (.46, .252, .160), 'braun', bad(.64, 15, .02, .7), 'kurz', 0, False, 3.5, p_schwimm, v3(-2833.0, schwimmhoehe(), 3358.4), 0, None, (), (.03, .08, .05), .3, stand=0, mann=1, bahn=[6.2, 3.4, 62.])
-# ---------- Griller: Kugelgrill auf drei Beinen, Deckel haengt am Rand, Glut, Wuerstel, Fleisch
-G_ = Netz(); em = (.012, .012, .013); R = .285; pr = [(.03, .595), (.12, .610), (.20, .652), (.255, .712), (.280, .775), (.286, .815), (.290, .820), (.286, .824), (.279, .818), (.272, .775), (.246, .715), (.19, .660), (.10, .622), (.001, .612)]
-dreher(G_, pr, 'plast', em, n=48)
-for i in range(3): w = 2*math.pi*(i/3)+.5; c, s = math.cos(w), math.sin(w); stange(G_, [(c*.17, s*.17, .655), (c*.30, s*.30, .02)], .0095, 'metall', (.45, .46, .47)); (i < 2) and stange(G_, [(c*.305-s*.018, s*.305+c*.018, .07), (c*.305+s*.018, s*.305-c*.018, .07)], .072, 'plast', (.02, .02, .021), 24)
-stange(G_, [(math.cos(w)*.215, math.sin(w)*.215, .30) for w in np.linspace(0, 2*math.pi, 40)], .004, 'metall', (.45, .46, .47), 8, False); dreher(G_, [(.001, .318), (.11, .322), (.125, .335), (.123, .337), (.108, .327), (.001, .323)], 'metall', (.42, .42, .43), n=30)
+# ---------- Griller: rechteckiger Holzkohlengrill auf vier Beinen mit Windschutz, Glut, Wuerstel, Fleisch; Vorderseite (-y) zum Griller
+G_ = Netz(); em = (.012, .012, .013); st_ = (.42, .43, .44); XA, YA = .385, .250; ZO = .815
+def wanne(N, xo, yo, xu, yu, zo, zu, c, boden=True):      # offener Kasten aus Blech, nach unten enger
+    ob = [v3(x*xo, y*yo, zo) for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))]; un = [v3(x*xu, y*yu, zu) for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    for i in range(4): j = (i+1) % 4; F = [[0, 1, 2, 3]]; V = [un[i], un[j], ob[j], ob[i]]; N.dazu(V, F, 'plast', c); V = [q*v3(.985, .978, 1)+v3(0, 0, .001) for q in V]; N.dazu(V, [f[::-1] for f in F], 'plast', (.030, .027, .025))
+    if boden: N.dazu(un, [[3, 2, 1, 0]], 'plast', c); N.dazu([q+v3(0, 0, .004) for q in un], [[0, 1, 2, 3]], 'papier', (.05, .047, .044))
+wanne(G_, XA, YA, XA-.030, YA-.028, ZO, .655, em)
+ecke = lambda x, y, z: [(-x, -y, z), (x, -y, z), (x, y, z), (-x, y, z)]
+for i in range(4): p, q = ecke(XA, YA, ZO)[i], ecke(XA, YA, ZO)[(i+1) % 4]; stange(G_, [p, q], .0065, 'plast', em, 8)
+# Windschutz: hinten hoch, seitlich schraeg auslaufend
+for V in ([(-XA, YA, ZO), (XA, YA, ZO), (XA, YA+.012, ZO+.125), (-XA, YA+.012, ZO+.125)], [(XA, YA, ZO), (XA, -.02, ZO), (XA+.006, .03, ZO+.075), (XA+.006, YA+.012, ZO+.125)], [(-XA, -.02, ZO), (-XA, YA, ZO), (-XA-.006, YA+.012, ZO+.125), (-XA-.006, .03, ZO+.075)]): V = np.array(V, float); G_.dazu(V, [[0, 1, 2, 3]], 'plast', em); G_.dazu(V+v3(0, -.003, 0), [[3, 2, 1, 0]], 'plast', (.035, .032, .030))
+stange(G_, [(-XA-.006, .03, ZO+.075), (-XA-.006, YA+.012, ZO+.125), (XA+.006, YA+.012, ZO+.125), (XA+.006, .03, ZO+.075)], .004, 'metall', st_, 6)
+for x in (-1, 1):      # Beine, unten auseinander; an der Tischseite zwei Raeder
+    for y in (-1, 1): stange(G_, [(x*(XA-.035), y*(YA-.035), .70), (x*(XA+.015), y*(YA+.010), .015 if x < 0 else .075)], .011, 'metall', st_, 10)
+    stange(G_, [(x*(XA+.002), -YA+.002, .26), (x*(XA+.002), YA-.002, .26)], .008, 'metall', st_, 8)
+stange(G_, [(XA+.015, -YA-.055, .075), (XA+.015, YA+.055, .075)], .007, 'metall', st_, 8)
+for y in (-1, 1): stange(G_, [(XA+.015, y*(YA+.030)-.016, .075), (XA+.015, y*(YA+.030)+.016, .075)], .075, 'plast', (.02, .02, .021), 24); stange(G_, [(XA+.015, y*(YA+.030)-.018, .075), (XA+.015, y*(YA+.030)+.018, .075)], .030, 'metall', st_, 14)
+for i in range(6): y = -.19+.076*i; stange(G_, [(-XA, y, .262), (XA, y, .262)], .0045, 'metall', st_, 6)      # Ablage mit Kohlensack
+kasten(G_, (.10, .0, .352), (.17, .02, 0), (-.012, .115, .008), (0, .004, .085), 'papier', (.40, .27, .13), .04); kasten(G_, (.098, -.114, .355), (.10, .010, 0), (0, .004, 0), (0, .004, .050), 'papier', (.10, .09, .08), .003)
+for x in (-1, 1): stange(G_, [(x*(XA-.004), -.09, .755), (x*(XA+.055), -.09, .765), (x*(XA+.055), .09, .765), (x*(XA-.004), .09, .755)], .0085, 'holz' if x > 0 else 'metall', (.16, .09, .045) if x > 0 else st_, 8)
+for i in range(4): kasten(G_, (-XA-.085-.0, -.165+.11*i, .800), (.075, 0, 0), (0, .050, 0), (0, 0, .009), 'holz', (.26-.02*(i % 2), .16, .085), .003)      # Seitenbrett
 r_ = np.random.default_rng(3)
-for i in range(90): q = .225*math.sqrt(r_.random()); w = r_.uniform(0, 6.28); gl = r_.random() < .62; klumpen(G_, (q*math.cos(w), q*math.sin(w), .705+r_.uniform(0, .035)+.03*(1-(q/.225)**2)), r_.uniform(.014, .028, 3), 'glut' if gl else 'papier', (lambda V, i=i: np.clip(.5-V[:, 2:]*.55+r_.uniform(-.1, .3), .05, 1)*v3(1., .19, .022)) if gl else (.11, .105, .10), i, .35, 1)
-for x in np.arange(-.264, .2641, .0165): h = math.sqrt(.272**2-x*x); stange(G_, [(x, -h, .826), (x, h, .826)], .0022, 'metall', (.30, .29, .28), 6, False)
-for y in (-.12, .12): h = math.sqrt(.272**2-y*y); stange(G_, [(-h, y, .8225), (h, y, .8225)], .0030, 'metall', (.30, .29, .28), 6, False)
-stange(G_, [(.272*math.cos(w), .272*math.sin(w), .826) for w in np.linspace(0, 2*math.pi, 48)], .0032, 'metall', (.30, .29, .28), 6, False)
+for i in range(120): x, y = r_.uniform(-.325, .325), r_.uniform(-.195, .195); gl = r_.random() < .62; klumpen(G_, (x, y, .690+r_.uniform(0, .035)+.035*(1-max(abs(x)/.33, abs(y)/.2)**2)), r_.uniform(.014, .029, 3), 'glut' if gl else 'papier', (lambda V, i=i: np.clip(.5-V[:, 2:]*.55+r_.uniform(-.1, .3), .05, 1)*v3(1., .19, .022)) if gl else (.11, .105, .10), i, .35, 1)
+for x in np.arange(-.363, .3631, .0165): stange(G_, [(x, -YA+.012, .826), (x, YA-.012, .826)], .0022, 'metall', (.30, .29, .28), 6, False)
+for y in (-.14, .0, .14): stange(G_, [(-XA+.012, y, .8225), (XA-.012, y, .8225)], .0030, 'metall', (.30, .29, .28), 6, False)
+for i in range(4): stange(G_, [ecke(XA-.012, YA-.012, .826)[i], ecke(XA-.012, YA-.012, .826)[(i+1) % 4]], .0036, 'metall', (.30, .29, .28), 6)
+for x in (-.15, .15): stange(G_, [(x-.05, -YA+.012, .826), (x-.05, -YA-.045, .838), (x+.05, -YA-.045, .838), (x+.05, -YA+.012, .826)], .0036, 'metall', (.30, .29, .28), 6)
 def wurst(N, o, d, l=.125, r=.0125, c=(.36, .115, .040), kr=.012):
     d = ein(d); q = v3(-d[1], d[0], 0); s = np.linspace(-1, 1, 15); P = np.array(o)+np.outer(s*l/2, d)+np.outer((1-s*s)*kr, q); V0 = len(N.V); stange(N, P, r*np.sqrt(np.clip(1-np.abs(s)**7, .03, 1)), 'essen', c, 12, False); V = N.V[V0]; h = np.sin((V@d)*2*math.pi/.021)*.5+.5; k_ = np.clip((V[:, 2]-o[2])/r, -1, 1); N.c[V0] = N.c[V0]*(1-.55*np.clip(h*1.7-.9, 0, 1)*np.abs(k_))[:, None]*(1-.18*(r_.random(len(V))))[:, None]
 def steak(N, o, r, c=(.17, .060, .028), seed=1):
@@ -152,8 +169,7 @@ for i, (x, y) in enumerate(((-.145, -.115), (-.02, -.13), (.115, -.105))): steak
 for i in range(2):      # Spiesse
     y = .17+.045*i; stange(G_, [(-.20, y, .845), (.19, y, .845)], .0014, 'metall', (.6, .6, .6), 6)
     for j in range(7): klumpen(G_, (-.13+.043*j, y, .846), (.019, .017, .015), 'essen', [(.30, .11, .05), (.45, .05, .025), (.62, .50, .22), (.12, .26, .04)][(j*3+i) % 4], j+9*i, .2)
-De = [(R*math.cos(a), R*.62*math.sin(a)) for a in np.linspace(0, math.pi/2-.02, 14)]; w = np.arange(40)*2*math.pi/40; V = np.array([(r*math.cos(q), r*math.sin(q), z) for r, z in De for q in w]); Rk = np.array((Matrix.Rotation(-.35, 3, 'Z') @ Matrix.Rotation(math.radians(82), 3, 'Y'))); O = v3(.355, -.02, .585); G_.dazu(V@Rk.T+O, gitterF(14, 40, True), 'plast', em); G_.dazu(V@Rk.T*.985+O*.985+O*.015, [f[::-1] for f in gitterF(14, 40, True)], 'plast', (.05, .048, .045)); T_ = Rk@v3(0, 0, R*.62); stange(G_, [O+T_+Rk@v3(-.05, 0, .0), O+T_+Rk@v3(-.045, 0, .035), O+T_+Rk@v3(.045, 0, .035), O+T_+Rk@v3(.05, 0, .0)], .006, 'plast', (.02, .02, .02))
-stange(G_, [(-.29, -.06, .79), (-.35, -.06, .80), (-.35, .06, .80), (-.29, .06, .79)], .009, 'holz', (.16, .09, .045)); ding('grill', G_, GRO, gier(LN), .45, glut=1)
+ding('grill', G_, GRO, gier(LN), .45, glut=1)
 # Beistelltisch mit Fleischteller, Semmeln, Bier
 B_ = Netz(); hz = (.33, .22, .12)
 for i in range(5): kasten(B_, (0, -.20+.10*i, .70), (.33, 0, 0), (0, .046, 0), (0, 0, .011), 'holz', np.array(hz)*(.9+.05*i))
@@ -199,10 +215,10 @@ nx, ny = 15, 15; S_ = np.array([[(u*.275, mix(y1, y2, (v+1)/2), .405-.048*(1-u*u
 for P in (S_, R_): Q = P.reshape(-1, 3); g = gitterF(nx, ny); no = normalen(Q, g); no *= np.sign(no[:, 2:]+1e-6) if P is S_ else -np.sign(no[:, 1:2]+1e-6); c = np.where((np.abs(Q[:, 0]) > .245)[:, None], v3(.012, .014, .018), v3(*sf)); C_.dazu(Q+no*.003, g, 'polster', c, no); C_.dazu(Q-no*.003, g, 'polster', c, -no)
 for x in (-1, 1): tuch(C_, (x*xb, -.03, .640), (0, .27, .02), (.034, 0, 0), 14, 5, 'polster', lambda a, b: (.012, .014, .018), lambda u, v: -.018*(1-u*u), .006)
 ding('sessel', C_, SES, gier(SEE*.95+LS*.25), .6)
-# ---------- Luftmatratze: Laengsrippen, Kopfteil; Ursprung unter der Huefte, Wasser bei z = 0
-M_ = Netz(); nx, ny = 64, 61; u, v = np.meshgrid(np.linspace(-1, 1, nx), np.linspace(-1, 1, ny), indexing='ij'); ri = np.abs(np.sin((v+1)/2*6*math.pi))**.45; ra = (1-np.abs(u)**26)**.5*(1-np.abs(v)**18)**.5; ko = np.exp(-((u-.86)/.10)**2); kn = 1-.75*np.exp(-((u-.70)/.018)**2)
-o = np.stack([v*.36, -.17+u*.98, .050+(.030+.026*ri*kn+.035*ko)*ra-.004], 2).reshape(-1, 3); q = np.stack([v*.36, -.17+u*.98, .050-(.030+.040*ri*kn)*ra-.004], 2).reshape(-1, 3); fa = np.where((((v+1)/2*6).astype(int).clip(0, 5) % 2 == 0)[..., None], v3(.62, .035, .05), v3(.74, .72, .68)); fa = np.where((u > .72)[..., None], v3(.62, .035, .05), fa).reshape(-1, 3); g = gitterF(nx, ny)
-no = normalen(o, g); no *= np.sign(no[:, 2:]+1e-9); M_.dazu(o, g, 'plast', fa, no); no = normalen(q, g); no *= -np.sign(no[:, 2:]+1e-9); M_.dazu(q, g, 'plast', fa*.8, no); ding('luftmatratze', M_, MAT, gier(LS*.8+LN*.6), .35, schwimmt=1)
+# ---------- Luftmatratze, zwei mal zwei Meter: Laengsrippen, Kopfteil; sie liegt am linken Rand und paddelt; Ursprung unter der Huefte, Wasser bei z = 0
+M_ = Netz(); nx, ny, RI = 72, 169, 14; u, v = np.meshgrid(np.linspace(-1, 1, nx), np.linspace(-1, 1, ny), indexing='ij'); ri = np.abs(np.sin((v+1)/2*RI*math.pi))**.45; ra = (1-np.abs(u)**26)**.5*(1-np.abs(v)**44)**.5; ko = np.exp(-((u-.86)/.10)**2); kn = 1-.75*np.exp(-((u-.70)/.018)**2)
+o = np.stack([v*1.0-.64, -.17+u*1.0, .050+(.030+.026*ri*kn+.035*ko)*ra-.004], 2).reshape(-1, 3); q = np.stack([v*1.0-.64, -.17+u*1.0, .050-(.030+.040*ri*kn)*ra-.004], 2).reshape(-1, 3); fa = np.where((((v+1)/2*RI).astype(int).clip(0, RI-1) % 2 == 0)[..., None], v3(.62, .035, .05), v3(.74, .72, .68)); fa = np.where((u > .72)[..., None], v3(.62, .035, .05), fa).reshape(-1, 3); g = gitterF(nx, ny)
+no = normalen(o, g); no *= np.sign(no[:, 2:]+1e-9); M_.dazu(o, g, 'plast', fa, no); no = normalen(q, g); no *= -np.sign(no[:, 2:]+1e-9); M_.dazu(q, g, 'plast', fa*.8, no); ding('luftmatratze', M_, MAT, gier(LS*.8+LN*.6), .22, schwimmt=1)
 # ---------- Kleinkram: Badetuecher, Kuehlbox, Tasche, Schlapfen, Ball
 def badetuch(name, o, yaw, f1, f2, l=.85, b=.45, seed=1):
     N = Netz(); q = np.random.default_rng(seed); K_ = [(q.normal(0, 1, 2)*3.2, q.uniform(0, 6)) for _ in range(5)]; hub = lambda u, v: .012+.007*sum(np.sin(u*a[0]+v*a[1]+p) for a, p in K_)/2; tuch(N, (0, 0, .004), (0, -l, 0), (b, 0, 0), 60, 34, 'polster', lambda u, v: f1 if abs(u) > .93 or (abs(u)*6) % 1 < .5 else f2, hub, .010); ding(name, N, o, yaw, .35)

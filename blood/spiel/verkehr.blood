@@ -16,6 +16,10 @@ fn Spiel.fahrt(mut s: Spiel, i: u64, dt: f64) {
         let dx = s.b.x - b.x
         let dz = s.b.z - b.z
         if hypot(dx, dz) < 70.0 * gr && cos(b.th) * dx - sin(b.th) * dz > 0.0 { r = (if -sin(b.th) * dx - cos(b.th) * dz > 0.0 { -1.0 } else { 1.0 }) * 0.3 / gr }
+        // am Badeplatz bleibt das Wasser frei
+        let ax = BAD_X - b.x
+        let az = BAD_Z - b.z
+        if hypot(ax, az) < 210.0 && cos(b.th) * ax - sin(b.th) * az > 0.0 { r = (if -sin(b.th) * ax - cos(b.th) * az > 0.0 { -1.0 } else { 1.0 }) * 0.3 / gr }
         b.r = r }
     b.th += b.r * dt
     b.v = b.v0 * (if b.segel { ww } else { 1.0 }) * (if b.hp < 0.4 { 0.35 } else { 1.0 })
