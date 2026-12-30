@@ -243,8 +243,12 @@ pub fn Spiel.fahren(mut s: Spiel, dt: f64, g_: f64, l_: f64) needs { G, W, Ton }
     s.b.roll += (r0 - s.b.roll) * min(1.0, dt * 4.5)
     s.eigen.prop = rest(s.eigen.prop + s.b.gas * dt * 40.0, ZPI)
 }
-/// Boden unter der Figur, Stege tragen sie
-fn Spiel.tritt(s: Spiel) -> f64 { let b = s.welt.boden(s.f.x, s.f.z)
+fn Spiel.versperrt(s: Spiel, x: f64, z: f64) -> bool { let t = s.welt.bad.tritt(x, z)
+    if t > 900.0 { !s.welt.bad.da && im_weg(x, z) } else { t > 90.0 } }
+/// Boden unter der Figur, Stege, Decks und Treppen tragen sie
+fn Spiel.tritt(s: Spiel) -> f64 { let t = s.welt.bad.tritt(s.f.x, s.f.z)
+    if t < 90.0 { return t }
+    let b = s.welt.boden(s.f.x, s.f.z)
     if s.welt.steg_ab(s.f.x, s.f.z) < 1.0 { max(0.73, b) } else { b } }
 pub fn Spiel.laufen(mut s: Spiel, dt: f64, g_: f64, l: f64) needs { G, W } {
     let tief = s.tritt()
@@ -259,7 +263,7 @@ pub fn Spiel.laufen(mut s: Spiel, dt: f64, g_: f64, l: f64) needs { G, W } {
     let az = s.f.z
     s.f.x += sin(s.f.th) * s.f.v * dt
     s.f.z += cos(s.f.th) * s.f.v * dt
-    if s.tritt() - tief > 0.9 || s.welt.im_haus(s.f.x, s.f.z, 0.0) || (im_weg(s.f.x, s.f.z) && !im_weg(ax, az)) { s.f.x = ax
+    if s.tritt() - tief > 0.9 || s.welt.im_haus(s.f.x, s.f.z, 0.0) || (s.versperrt(s.f.x, s.f.z) && !s.versperrt(ax, az)) { s.f.x = ax
         s.f.z = az
         s.f.v = 0.0 }
     let nb = max(s.tritt(), -1.2)

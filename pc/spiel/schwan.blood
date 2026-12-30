@@ -1,11 +1,11 @@
-// Schwanenfamilie vor dem Badeplatz: Mutter voraus, fuenf Junge dahinter, der Vater als Letzter. Weicht Booten aus, gruendelt, schaut herum
+// Schwanenfamilie vor dem Badeplatz: Mutter voraus, fuenf Junge dahinter, der Vater als Letzter. Weicht Booten und Schwimmern aus, gruendelt, schaut herum
 namespace cruiser
 
 const SCHWAENE: u64 = 7
 /// art: 0 Altvogel, 1 Junges
 @derive(Copy)
 pub struct Vogel { art: u64 = 0, x: f64 = 0.0, z: f64 = 0.0, th: f64 = 0.0, v: f64 = 0.0, g: f64 = 1.0, p: f64 = 0.0, tritt: f64 = 0.0, tauch: f64 = -1.0, warte: f64 = 6.0, blick: f64 = 0.0, ziel: f64 = 0.0, um: f64 = 0.0, roll: f64 = 0.0 }
-pub struct Schwaene { d: Vec<Vogel>, leib: u64 = NIX, hals: u64 = NIX, kopf: u64 = NIX, fuss: u64 = NIX, jung: u64 = NIX, jkopf: u64 = NIX, tauch: [u64; 16] = [NIX; 16], weg: f64 = 0.0 }
+pub struct Schwaene { d: Vec<Vogel>, leib: u64 = NIX, hals: u64 = NIX, kopf: u64 = NIX, fuss: u64 = NIX, jung: u64 = NIX, jkopf: u64 = NIX, tauch: [u64; 16] = [NIX; 16], weg: f64 = 0.0, bad: [[f64; 2]; 16] = [[1e9; 2]; 16] }
 
 /// Runde vor der Kiesbucht: am Ufer entlang und weiter draussen zurueck
 fn schwan_weg(s: f64) -> (f64, f64) {
@@ -27,7 +27,7 @@ pub fn Schwaene.name(mut s: Schwaene, n: str, k: u64) {
     else { for i in 0u64..16 { if n == "schwan_t${i}" { s.tauch[i] = k } } }
 }
 fn winkel(a: f64) -> f64 { atan2(sin(a), cos(a)) }
-/// ein Schritt: jeder folgt seinem Vordermann, alle meiden das Boot und einander
+/// ein Schritt: jeder folgt seinem Vordermann, alle meiden Boot, Schwimmer und einander
 fn Spiel.schwan_schritt(mut s: Spiel, dt: f64) {
     let T = s.T
     let n = s.flotte.sw.d.len()
@@ -51,15 +51,17 @@ fn Spiel.schwan_schritt(mut s: Spiel, dt: f64) {
         soll = min(0.62, d * (if i == 0 { 0.22 } else { 0.75 }))
         let hx = dx / max(d, 0.01)
         let hz = dz / max(d, 0.01)
-        // Boot des Spielers: rechtzeitig und zuegig ausweichen
-        let ex = b.x - s.b.x
-        let ez = b.z - s.b.z
-        let e = hypot(ex, ez)
-        let nah = max(0.0, 1.0 - (e - 3.2) / 5.5)
-        if nah > 0.0 { let w = min(nah * 2.4, 3.0)
-            hx += ex / max(e, 0.1) * w
-            hz += ez / max(e, 0.1) * w
-            soll = max(soll, min(1.5, nah * 1.9)) }
+        // Boot des Spielers und Schwimmer: rechtzeitig und zuegig ausweichen
+        let nah: f64 = 0.0
+        for h in 0u64..17 { let ex = b.x - (if h == 16 { s.b.x } else { s.flotte.sw.bad[h][0] })
+            let ez = b.z - (if h == 16 { s.b.z } else { s.flotte.sw.bad[h][1] })
+            let e = hypot(ex, ez)
+            let u = max(0.0, if h == 16 { 1.0 - (e - 3.2) / 5.5 } else { 1.0 - (e - 0.9) / 1.5 })
+            if u > 0.0 { let w = min(u * 2.4, 3.0)
+                hx += ex / max(e, 0.1) * w
+                hz += ez / max(e, 0.1) * w
+                soll = max(soll, min(1.5, u * 1.9))
+                nah = max(nah, u) } }
         for j in 0u64..n { if j != i { let c = s.flotte.sw.d[j]
             let qx = b.x - c.x
             let qz_ = b.z - c.z
@@ -94,7 +96,34 @@ fn Spiel.schwan_schritt(mut s: Spiel, dt: f64) {
         b.tritt += dt * (1.1 + b.v * 9.0) * (if b.art == 0 { 1.0 } else { 1.8 }) * min(1.0, b.v * 6.0)
         s.flotte.sw.d[i] = b
     }
+    // niemand schwimmt durch den anderen oder durch den Rumpf: sanft auseinander, das Boot schiebt sie zur Seite
+    let k = min(1.0, dt * 8.0)
+    for i in 0u64..n { for j in 0u64..i { let a = s.flotte.sw.d[i]
+        let b = s.flotte.sw.d[j]
+        let R: f64 = if a.art == 0 && b.art == 0 { 0.85 } else if a.art == 0 || b.art == 0 { 0.55 } else { 0.34 }
+        let x = a.x - b.x
+        let z = a.z - b.z
+        let q = max(0.01, hypot(x, z))
+        if q < R { let e = (R - q) / q * 0.5 * k
+            let ga: f64 = if a.art == 0 { 0.4 } else { 1.0 }
+            let gb: f64 = if b.art == 0 { 0.4 } else { 1.0 }
+            s.schwan_frei(i, a.x + x * e * ga, a.z + z * e * ga)
+            s.schwan_frei(j, b.x - x * e * gb, b.z - z * e * gb) } } }
+    let c = cos(s.b.th)
+    let si = sin(s.b.th)
+    let hl = s.b.L / 2.0 + 0.45
+    let hb = s.b.B / 2.0 + 0.45
+    for i in 0u64..n { let b = s.flotte.sw.d[i]
+        let x = b.x - s.b.x
+        let z = b.z - s.b.z
+        let f = x * c - z * si
+        let q = x * si + z * c
+        if abs(f) < hl && abs(q) < hb { let d = (if q < 0.0 { -1.0 } else { 1.0 }) * min(hb - abs(q), dt * 6.0)
+            s.schwan_frei(i, b.x + si * d, b.z + c * d)
+            s.flotte.sw.d[i].v = max(b.v, 0.8) } }
 }
+fn Spiel.schwan_frei(mut s: Spiel, i: u64, x: f64, z: f64) { if s.welt.hoehe(x, z) < -0.12 { s.flotte.sw.d[i].x = x
+    s.flotte.sw.d[i].z = z } }
 fn Spiel.schwaene(mut s: Spiel, dt: f64) {
     let C = s.kam.ort
     let weit = hypot(-2819.0 - C.x, 3358.0 - C.z)

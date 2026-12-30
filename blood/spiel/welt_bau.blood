@@ -21,8 +21,10 @@ fn Welt.kachel_fein(w: Welt, x: f64, z: f64) -> u64 {
     if u < 0.0 || v < 0.0 || u >= 128.0 || v >= 128.0 { return 65535 }
     w.fi[v.to_u64() * 128 + u.to_u64()].to_u64()
 }
-/// Hoehe ueber dem Seespiegel; am Ufer aus dem 2-m-Gelaende, sonst aus dem groben
-pub fn Welt.hoehe(w: Welt, x: f64, z: f64) -> f64 {
+/// Hoehe ueber dem Seespiegel; am Badeplatz aus dem genauen Gelaende
+pub fn Welt.hoehe(w: Welt, x: f64, z: f64) -> f64 { if w.bad.innen(x, z, 0.0) { w.bad.hoehe(x, z) } else { w.hoehe0(x, z) } }
+/// am Ufer aus dem 2-m-Gelaende, sonst aus dem groben
+fn Welt.hoehe0(w: Welt, x: f64, z: f64) -> f64 {
     let f = w.kachel_fein(x, z)
     if f == 65535 { return w.grob(x, z) }
     let p = rest(x + 13000.0, 256.0) * 0.5
@@ -37,7 +39,8 @@ pub fn Welt.hoehe(w: Welt, x: f64, z: f64) -> f64 {
     (h0 * (1.0 - b) + h1 * b) * 0.05
 }
 /// Hoehe genau auf den Dreiecken des feinsten Gelaendenetzes
-pub fn Welt.boden(w: Welt, x: f64, z: f64) -> f64 {
+pub fn Welt.boden(w: Welt, x: f64, z: f64) -> f64 { if w.bad.innen(x, z, 0.0) { w.bad.hoehe(x, z) } else { w.boden0(x, z) } }
+fn Welt.boden0(w: Welt, x: f64, z: f64) -> f64 {
     let fein = w.kachel_fein(x, z) != 65535
     let d = if fein { if w.mobil { 4.0 } else { 2.0 } } else { 1000.0 / std.f64.round(1000.0 / w.res) }
     let u = (x + 13000.0) / d
@@ -48,11 +51,11 @@ pub fn Welt.boden(w: Welt, x: f64, z: f64) -> f64 {
     let b = v - j
     let X = i * d - 13000.0
     let Y = j * d - 14000.0
-    let h1 = w.hoehe(X + d, Y)
-    let h2 = w.hoehe(X, Y + d)
-    if a + b < 1.0 { let h = w.hoehe(X, Y)
+    let h1 = w.hoehe0(X + d, Y)
+    let h2 = w.hoehe0(X, Y + d)
+    if a + b < 1.0 { let h = w.hoehe0(X, Y)
         return h + (h1 - h) * a + (h2 - h) * b }
-    let h = w.hoehe(X + d, Y + d)
+    let h = w.hoehe0(X + d, Y + d)
     h + (h2 - h) * (1.0 - a) + (h1 - h) * (1.0 - b)
 }
 /// liegt der Punkt in einem Gebaeude? y: Hoehe, ueber dem Dach zaehlt nicht
@@ -139,9 +142,9 @@ fn Welt.netz(mut w: Welt, fein: bool, x0: f64, z0: f64, n: u64, d: f64, e: f64, 
     for j in 0..m { for i in 0..m {
         let x = x0 + i.to_f64() * d
         let z = z0 + j.to_f64() * d
-        let h = if fein { w.hoehe(x, z) } else { w.grob(x, z) }
-        let a = if fein { w.hoehe(x - e, z) - w.hoehe(x + e, z) } else { w.grob(x - e, z) - w.grob(x + e, z) }
-        let b = if fein { w.hoehe(x, z - e) - w.hoehe(x, z + e) } else { w.grob(x, z - e) - w.grob(x, z + e) }
+        let h = if fein { w.hoehe0(x, z) } else { w.grob(x, z) }
+        let a = if fein { w.hoehe0(x - e, z) - w.hoehe0(x + e, z) } else { w.grob(x - e, z) - w.grob(x + e, z) }
+        let b = if fein { w.hoehe0(x, z - e) - w.hoehe0(x, z + e) } else { w.grob(x, z - e) - w.grob(x, z + e) }
         let l = 1.0 / hypot3(a, 2.0 * e, b)
         lo = min(lo, h)
         hi = max(hi, h)
@@ -638,8 +641,9 @@ pub fn flecken(x: f64, z: f64) -> f64 {
     (hasch(i, j) * (1.0 - u) + hasch(i + 1.0, j) * u) * (1.0 - v) + (hasch(i, j + 1.0) * (1.0 - u) + hasch(i + 1.0, j + 1.0) * u) * v
 }
 fn badeplatz(x: f64, z: f64) -> bool { (x + 2806.7 > -26.0 && x + 2806.7 < 16.0 && z - 3373.7 > -34.0 && z - 3373.7 < 12.0) || hypot(x + 2680.0, z + 4858.0) < 78.0 }
-fn ohne_bad(P: Vec<f64>) -> Vec<f64> { let a: Vec<f64> = []
-    for i in 0..P.len() / 4 { if !badeplatz(P[i * 4], P[i * 4 + 2]) { for q in 0u64..4 { a.push(P[i * 4 + q]) } } }
+/// alles: auch die Umgebung freihalten, sonst nur das genaue Gelaende
+fn Welt.ohne_bad(w: Welt, P: Vec<f64>, alles: bool) -> Vec<f64> { let a: Vec<f64> = []
+    for i in 0..P.len() / 4 { if !w.bad.innen(P[i * 4], P[i * 4 + 2], 0.0) && !(alles && badeplatz(P[i * 4], P[i * 4 + 2])) { for q in 0u64..4 { a.push(P[i * 4 + q]) } } }
     a }
 /// Instanzen nach Zellen geordnet anlegen; je = Werte je Instanz (4 oder 5)
 fn Welt.zellen(P: Vec<f64>, je: u64, g: f64) -> Vec<Vec<f64>> {
@@ -792,15 +796,17 @@ pub fn Welt.baue_ufer(mut w: Welt) needs { G } {
             if h > 0.15 && !w.im_haus(X, Y, 0.0) { for e in [X, h, Y, 1.2 + rnd.neu() * 2.6] { B.push(e) } } }
     }
     // Badeplatz: Hecke an der Strasse, keine wilden Buesche und kein Schilf auf Deck und Terrassen
-    B = ohne_bad(B)
-    R = ohne_bad(R)
+    B = w.ohne_bad(B, true)
+    R = w.ohne_bad(R, true)
+    S = w.ohne_bad(S, false)
     let he: [(f64, f64); 5] = [(39.0, -42.2), (32.3, -31.4), (23.9, -15.5), (20.0, -3.9), (17.8, 7.3)]
     for k in 0u64..4 { let t: f64 = 0.0
         while t < 1.0 { let (ax, az) = he[k]
             let (bx, bz) = he[k + 1]
             let x = -2806.7 + mix(ax, bx, t) - 1.2
             let z = 3373.7 + mix(az, bz, t)
-            for e in [x, w.boden(x, z), z, 1.7 + rnd.neu() * 0.5] { B.push(e) }
+            let hg = 1.7 + rnd.neu() * 0.5
+            if !w.bad.innen(x, z, 0.0) { for e in [x, w.boden(x, z), z, hg] { B.push(e) } }
             t += 0.075 } }
     w.buesche = move B
     let (sv, si) = steinform()
@@ -817,7 +823,14 @@ pub fn Welt.baue_baeume(mut w: Welt, d: [u8], arten: [u8]) needs { G, W } {
     let n0 = d.len() / 16
     let P: Vec<f64> = []
     P.reserve(n0 * 5)
+    // Badeplatz: Pflanzen einzeln gesetzt, der Bruchteil der Sorte ist die Breite
+    for i in 0..w.bad.baum.len() / 6 { let o = i * 6
+        let busch = w.bad.baum[o + 4] > 14.0
+        for q in 0u64..3 { P.push(w.bad.baum[o + q]) }
+        P.push(w.bad.baum[o + 3] * (if busch { 0.97 } else { 1.0 }))
+        P.push(w.bad.baum[o + 4] + min(0.99, w.bad.baum[o + 5] * (if busch { 0.30 } else { 0.5 }))) }
     for i in 0..n0 {
+        if w.bad.innen(lf(d, i * 16).to_f64(), -lf(d, i * 16 + 4).to_f64(), 1.0) && lf(d, i * 16).to_f64() > -2829.0 { continue }
         if w.mobil && i % 2 != 0 && i + 60 < n0 && (arten[i] & 15) <= 9 { continue }
         P.push(lf(d, i * 16).to_f64())
         P.push(lf(d, i * 16 + 8).to_f64())

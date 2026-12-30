@@ -144,7 +144,6 @@ pub fn Spiel.verkehr(mut s: Spiel, dt: f64) needs { G, W, Ton } {
         if db < 420.0 { for g in s.flotte.gaeste { s.flotte.auf(M, if g.steht { 2 } else { 0 }, g.x, g.y, g.z, g.th, g.m) } } }
     let ds = hypot(-2680.0 - C.x, -4850.0 - C.z)
     if ds < 9000.0 { s.flotte.dazu1(if ds < (if s.mobil { 260.0 } else { 600.0 }) { s.flotte.schloss } else { s.flotte.schloss_f }, m4ort(-2680.0, 0.0, -4850.0)) }
-    if hypot(BAD_X - C.x, BAD_Z - C.z) < 1600.0 { s.flotte.dazu1(s.flotte.bad, m4ort(BAD_X, 0.0, BAD_Z)) }
     s.flotte.lade()
     s.flotte.spuren_update(s.see, T)
 }

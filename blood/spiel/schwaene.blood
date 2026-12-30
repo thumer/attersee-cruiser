@@ -1,0 +1,269 @@
+// Schwanenfamilie vor dem Badeplatz (data/schwaene.bin): Mutter voraus, fuenf Junge dahinter, der Vater als Letzter. Weicht Booten und Schwimmern aus, gruendelt, schaut herum
+namespace cruiser
+
+const SN: u64 = 7
+const SBR: u64 = 37
+const SMX: f64 = -2821.5
+const SMZ: f64 = 3357.1
+@derive(Copy)
+pub struct Vogel { alt: bool = false, x: f64 = 0.0, z: f64 = 0.0, th: f64 = 2.0, v: f64 = 0.0, g: f64 = 1.0, p: f64 = 0.0, tritt: f64 = 0.0, tauch: f64 = -1.0, warte: f64 = 6.0, blick: f64 = 0.0, ziel: f64 = 0.0, um: f64 = 0.0, roll: f64 = 0.0 }
+/// Altvoegel oder Junge: Netz nah und fern
+@derive(Copy)
+struct SchwanNetz { nah: u32 = 0, fern: u32 = 0, nn: u32 = 0, nf: u32 = 0, z0: f64 = 0.0, dz: f64 = 1.0, zahl: u32 = 0 }
+/// wa, la: Halslinie in Ruhe (Winkel und Laenge der Glieder), wb, lb: beim Gruendeln
+pub struct Schwaene { da: bool = false, v: Vec<Vogel> = [], netze: [SchwanNetz; 2] = [SchwanNetz {}; 2], kn: Vec<f32> = [], tex: u32 = 0, weg: f64 = 0.7, hp: Vec<f64> = [], wa: Vec<f64> = [], la: Vec<f64> = [], wb: Vec<f64> = [], lb: Vec<f64> = [], jd: f64 = 0.161, dt: f64 = 0.0, takt: u64 = 0, lief: bool = false,
+    p: u32 = 0, ps: u32 = 0, lo: [i32; 3] = [0; 3], ls: [i32; 2] = [0; 2], stoff: u32 = 0 }
+
+/// Runde vor der Kiesbucht: am Ufer entlang und weiter draussen zurueck
+fn schwan_weg(s: f64) -> (f64, f64) {
+    let a = 13.0 * cos(s) + 2.0 * sin(s * 2.0 + 1.0)
+    let q = 11.6 + 3.6 * sin(s) + 0.7 * sin(s * 3.0)
+    (-2811.0 - 0.4216 * a - 0.9068 * q, 3362.0 + 0.9068 * a - 0.4216 * q)
+}
+pub fn schwaene_neu() -> Schwaene needs { G } { Schwaene { p: farbig("#define SCHWAN\n"), ps: farbig_tief("#define SCHWAN\n") } }
+pub fn Schwaene.verdrahte(mut s: Schwaene) needs { G } {
+    for p in [s.p, s.ps] { verdrahte(p) }
+    s.lo = [G.ort(s.p, "uO"), G.ort(s.p, "uStoff"), G.ort(s.p, "uZ")]
+    s.ls = [G.ort(s.ps, "uO"), G.ort(s.ps, "uZ")]
+}
+/// Winkel und Laengen einer Linie aus Punkten
+fn glieder(P: Vec<f64>) -> (Vec<f64>, Vec<f64>) {
+    let w: Vec<f64> = []
+    let l: Vec<f64> = []
+    for i in 0..P.len() / 2 - 1 { let x = P[i * 2 + 2] - P[i * 2]
+        let y = P[i * 2 + 3] - P[i * 2 + 1]
+        let a = atan2(y, x)
+        if i > 0 { a = w[i - 1] + wdiff(a - w[i - 1]) }
+        w.push(a)
+        l.push(hypot(x, y)) }
+    (w, l)
+}
+fn paare(j: std.json.Value, k: str) -> Vec<f64> { let p: Vec<f64> = []
+    if j.get_view(k) is .Some(l) { for i in 0..l.len() { if l.at_view(i) is .Some(e) { p.push(jat(e, 0))
+        p.push(jat(e, 1)) } } }
+    p }
+pub fn Schwaene.lies(mut s: Schwaene, d: [u8], mut st: Stoffe) needs { G, W } {
+    if d.len() < 100 { return }
+    let kl = std.bytes.load_u32_le(d, 0).to_u64()
+    if (try std.json.Value.parse_bytes(d[4..4 + kl])).ok() is .Some(j) {
+        let ba = 4 + kl
+        for i in 0..SN { let (x, z) = schwan_weg(0.62 - 0.075 * i.to_f64())
+            let alt = i == 0 || i == SN - 1
+            s.v.push(Vogel { alt, x: x + zm() * 0.5, z: z + zm() * 0.5, g: if i == 0 { 0.93 } else if alt { 1.03 } else { 0.9 + 0.18 * zz() }, p: zz() * 40.0, warte: 5.0 + zz() * 16.0 }) }
+        s.hp = paare(j, "hp")
+        let (wa, la) = glieder(s.hp)
+        let (wb, lb) = glieder(paare(j, "zp"))
+        s.wa = wa
+        s.la = la
+        s.wb = wb
+        s.lb = lb
+        s.jd = jf(j, "jd", 0.161)
+        // 0: Altvoegel (Zeile 0 und 6), 1: Junge (Zeile 1 bis 5)
+        for t in 0u64..2 {
+            let e: [u64; 6] = [0; 6]
+            let nam: [str; 6] = ["p", "n", "c", "j", "w", "s"]
+            let n: u64 = 0
+            for q in 0u64..6 { let (a, m) = teil(j, ba, "v${t}_${nam[q]}")
+                e[q] = a
+                n = m }
+            let V: Vec<u32> = []
+            V.reserve(n * 6)
+            for i in 0..n { ort16(mut V, d, e[0] + i * 6)
+                V.push(drei8(d, e[1] + i * 3))
+                V.push(drei8(d, e[2] + i * 3))
+                V.push(std.bytes.load_u16_le(d, e[3] + i * 2).to_u32() | (std.bytes.load_u16_le(d, e[4] + i * 2).to_u32() << 16))
+                V.push(d[e[5] + i].to_u32()) }
+            let vb = G.puffer_u(PUF, V, FEST)
+            let vao: [u32; 2] = [0; 2]
+            let zahl: [u32; 2] = [0; 2]
+            for f in 0u64..2 { let (io, m) = teil(j, ba, "v${t}_${if f == 0 { "i" } else { "f" }}")
+                let ib = G.puffer(IDX, d[io..io + m * 2], FEST)
+                vao[f] = G.vao()
+                zahl[f] = m.to_u32()
+                G.attr(0, vb, 3, I16, 0, 0, 24, 0, 0)
+                G.attr(1, vb, 4, I8, 1, 0, 24, 8, 0)
+                G.attr(2, vb, 4, U8, 1, 0, 24, 12, 0)
+                G.attr(3, vb, 2, U8, 0, 1, 24, 16, 0)
+                G.attr(4, vb, 2, U8, 1, 0, 24, 18, 0)
+                G.attr(5, vb, 1, U8, 0, 1, 24, 20, 0)
+                G.index(ib) }
+            s.netze[t] = SchwanNetz { nah: vao[0], fern: vao[1], nn: zahl[0], nf: zahl[1], z0: if t == 0 { 0.0 } else { 1.0 }, dz: if t == 0 { 6.0 } else { 1.0 }, zahl: if t == 0 { 2 } else { 5 } }
+        }
+        G.vao_an(0)
+        s.kn = Vec.filled(SBR * SN * 4, 0.0f32)
+        s.tex = G.tex(TEX2, RAND, NAH, NAH, 1)
+        G.tex_daten_f(TEX2, s.tex, RGBA32F, SBR.to_u32(), SN.to_u32(), RGBA, s.kn)
+        s.stoff = st.dazu("b:gefieder", Stoff { rau: 0.6 }).to_u32()
+        s.da = true
+    }
+}
+fn Schwaene.frei(mut s: Schwaene, w: Welt, i: u64, x: f64, z: f64) { if w.hoehe(x, z) < -0.12 { s.v[i].x = x
+    s.v[i].z = z } }
+/// ein Schritt: jeder folgt seinem Vordermann, alle meiden Boot, Schwimmer und einander. hi: x, z, Abstand, Weite
+fn Schwaene.schritt(mut s: Schwaene, dt: f64, T: f64, hi: Vec<[f64; 4]>, B: Boot, w_: Welt) needs { W } {
+    let (gx, gz) = schwan_weg(s.weg)
+    if hypot(gx - s.v[0].x, gz - s.v[0].z) < 2.2 { s.weg += dt * 0.034 }
+    for i in 0..SN {
+        let b = s.v[i]
+        let tx = gx
+        let tz = gz
+        if i > 0 { let a = s.v[i - 1]
+            let ab: f64 = if a.alt { 0.95 } else if b.alt { 1.15 } else { 0.5 }
+            let se = 0.24 * sin(T * 0.13 + b.p)
+            tx = a.x - cos(a.th) * ab - sin(a.th) * se
+            tz = a.z + sin(a.th) * ab - cos(a.th) * se }
+        let dx = tx - b.x
+        let dz = tz - b.z
+        let d = hypot(dx, dz)
+        let soll = min(0.62, d * (if i > 0 { 0.75 } else { 0.22 }))
+        let hx = dx / max(d, 0.01)
+        let hz = dz / max(d, 0.01)
+        let nah: f64 = 0.0
+        for h in hi { let ex = b.x - h[0]
+            let ez = b.z - h[1]
+            let e = hypot(ex, ez)
+            let n = max(0.0, 1.0 - (e - h[2]) / h[3])
+            if n > 0.0 { let w = min(n * 2.4, 3.0)
+                hx += ex / max(e, 0.1) * w
+                hz += ez / max(e, 0.1) * w
+                soll = max(soll, min(1.5, n * 1.9))
+                nah = max(nah, n) } }
+        for j in 0..SN { if j == i { continue }
+            let c = s.v[j]
+            let ex = b.x - c.x
+            let ez = b.z - c.z
+            let q = hypot(ex, ez)
+            let R: f64 = if b.alt || c.alt { 0.72 } else { 0.4 }
+            if q < R { let w = (R - q) / R * 2.2
+                hx += ex / max(q, 0.02) * w
+                hz += ez / max(q, 0.02) * w } }
+        // Gruendeln: der Altvogel steckt fuer ein paar Sekunden den Hals ins Wasser
+        b.warte -= dt
+        if b.tauch >= 0.0 { b.tauch += dt
+            soll *= 0.15
+            if b.tauch > 7.0 { b.tauch = -1.0
+                b.warte = 12.0 + 20.0 * zz() }
+            else if nah > 0.1 && b.tauch < 5.4 { b.tauch = if b.tauch < 1.8 { 7.0 - 1.6 * sm(0.0, 1.8, b.tauch) } else { 5.4 } } }
+        else if b.alt && b.warte < 0.0 && nah == 0.0 && abs(b.blick) < 0.06 { b.tauch = 0.0 }
+        // Kopf: ruhig, dann ein rascher Blick zur Seite
+        b.um -= dt
+        if b.um < 0.0 { b.um = 1.4 + 3.6 * zz()
+            b.ziel = zm() * (if zz() < 0.4 { 1.9 } else { 0.5 }) }
+        if b.alt && (b.warte < 1.2 || b.tauch >= 0.0) { b.ziel = 0.0 }
+        b.blick += (b.ziel - b.blick) * (1.0 - exp(-dt * 4.5))
+        if soll > 0.06 { let dr = wdiff(atan2(-hz, hx) - b.th)
+            let g = klemm(dr * 1.6, -1.1, 1.1) * min(1.0, 0.35 + b.v * 2.0)
+            b.th += g * dt
+            b.roll += (g * 0.05 - b.roll) * (1.0 - exp(-dt * 3.0))
+            soll *= max(0.25, cos(min(1.5, abs(dr)))) }
+        b.v += (soll - b.v) * (1.0 - exp(-dt * 1.3))
+        let X = b.x + cos(b.th) * b.v * dt
+        let Z = b.z - sin(b.th) * b.v * dt
+        if w_.hoehe(X, Z) < -0.12 { b.x = X
+            b.z = Z } else { b.v *= 0.9 }
+        b.tritt += dt * (1.1 + b.v * 9.0) * (if b.alt { 1.0 } else { 1.8 }) * min(1.0, b.v * 6.0)
+        s.v[i] = b
+    }
+    // niemand schwimmt durch den anderen oder durch den Rumpf: sanft auseinander, das Boot schiebt sie zur Seite
+    let k = min(1.0, dt * 8.0)
+    for i in 0..SN { for j in 0..i { let a = s.v[i]
+        let b = s.v[j]
+        let R: f64 = if a.alt && b.alt { 0.85 } else if a.alt || b.alt { 0.55 } else { 0.34 }
+        let x = a.x - b.x
+        let z = a.z - b.z
+        let q = max(0.01, hypot(x, z))
+        if q < R { let e = (R - q) / q * 0.5 * k
+            let ga: f64 = if a.alt { 0.4 } else { 1.0 }
+            let gb: f64 = if b.alt { 0.4 } else { 1.0 }
+            s.frei(w_, i, a.x + x * e * ga, a.z + z * e * ga)
+            s.frei(w_, j, b.x - x * e * gb, b.z - z * e * gb) } } }
+    let c = cos(B.th)
+    let si = sin(B.th)
+    let hl = B.L / 2.0 + 0.45
+    let hb = B.B / 2.0 + 0.45
+    for i in 0..SN { let b = s.v[i]
+        let x = b.x - B.x
+        let z = b.z - B.z
+        let f = x * c - z * si
+        let q = x * si + z * c
+        if abs(f) < hl && abs(q) < hb { let d = vz1(q) * min(hb - abs(q), dt * 6.0)
+            s.frei(w_, i, b.x + si * d, b.z + c * d)
+            s.v[i].v = max(b.v, 0.8) } }
+}
+/// Lage eines Vogels: W, O = Leib, g = Groesse, o = erster Wert seiner Zeile
+@derive(Copy)
+struct Leib { W: Q, O: V3, g: f64, o: u64 }
+/// Knochen k: Drehung q um den Punkt a, danach nach e verschoben
+fn Schwaene.um(mut s: Schwaene, L: Leib, k: u64, q: Q, a: V3, e: V3) { doppelq(mut s.kn, L.o + k * 8, L.W.mal(q), L.W.dreh(e.minus(q.dreh(a)).mal(L.g)).plus(L.O)) }
+fn Schwaene.lage(mut s: Schwaene, i: u64, T: f64, see: See) {
+    let b = s.v[i]
+    let l: f64 = if b.alt { 0.3 } else { 0.13 }
+    let c = cos(b.th)
+    let si = sin(b.th)
+    let h0 = see.hoehe(b.x + c * l, b.z - si * l, T)
+    let h1 = see.hoehe(b.x - c * l, b.z + si * l, T)
+    let h2 = see.hoehe(b.x + si * l * 0.6, b.z + c * l * 0.6, T)
+    let h3 = see.hoehe(b.x - si * l * 0.6, b.z - c * l * 0.6, T)
+    let tief = if b.tauch >= 0.0 { sm(0.0, 1.8, b.tauch) * (1.0 - sm(5.4, 7.0, b.tauch)) } else { 0.0 }
+    let nick = atan2(h0 - h1, 2.0 * l) * 0.8 + 0.012 * sin(b.tritt * 2.0) * min(1.0, b.v * 3.0) - 0.09 * tief
+    let roll = -atan2(h2 - h3, 1.2 * l) * 0.6 + b.roll + 0.015 * sin(T * 1.3 + b.p)
+    let L = Leib { W: qyzx(roll, b.th, nick), O: v3(b.x - SMX, (h0 + h1) * 0.5 - (if b.alt { 0.032 } else { 0.010 }) * b.g + 0.004 * sin(T * 1.7 + b.p), b.z - SMZ), g: b.g, o: i * SBR * 4 }
+    s.kn[L.o + 36 * 4] = b.g.to_f32()
+    s.um(L, 0, Q {}, V3 {}, V3 {})
+    if !b.alt { let a = v3(s.jd, 0.0, 0.0)
+        s.um(L, 3, qy(b.blick * 0.8).mal(qz(0.05 * sin(T * 2.3 + b.p))), a, a)
+        return }
+    for (k, se) in [(1u64, -1.0f64), (2, 1.0)] { s.um(L, k, qz(0.62 * sin(b.tritt + (if se > 0.0 { PI } else { 0.0 })) - 0.25), v3(-0.1, -0.045, 0.085 * se), v3(-0.1, -0.045, 0.058 * se)) }
+    let x = s.hp[0]
+    let y = s.hp[1]
+    let Q0 = qy(0.05 * sin(T * 1.9 + b.p) * tief)
+    for k in 0u64..15 { let f = k.to_f64()
+        let u = k01(tief * 1.35 - 0.35 * (1.0 - f / 14.0))
+        u = u * u * (3.0 - 2.0 * u)
+        let w = mix(s.wa[k], s.wb[k], u)
+        let len = mix(s.la[k], s.lb[k], tief)
+        let D = qy(b.blick * sm(1.5, 7.0, f))
+        let px = 0.302 * (1.0 - tief) + x * tief
+        let e = D.dreh(v3(x - px, y, 0.0))
+        e.x += px
+        s.um(L, 3 + k, Q0.mal(D).mal(qz(w - s.wa[k])), v3(s.hp[k * 2], s.hp[k * 2 + 1], 0.0), Q0.dreh(e))
+        x += cos(w) * len
+        y += sin(w) * len }
+}
+fn schwan_weit(C: V3) -> f64 { hypot3(C.x - SMX, C.y, C.z - SMZ) }
+pub fn Spiel.schwaene_update(mut s: Spiel, dt: f64) needs { G, W } {
+    let d = schwan_weit(s.kam.ort)
+    if !s.schwaene.da || d > (if s.mobil { 380.0 } else { 700.0 }) { return }
+    s.schwaene.dt += dt
+    s.schwaene.takt += 1
+    if s.schwaene.lief && d > (if s.mobil { 40.0 } else { 120.0 }) && s.schwaene.takt % 2 != 0 { return }
+    s.schwaene.lief = true
+    let db = min(0.1, s.schwaene.dt)
+    s.schwaene.dt = 0.0
+    let h: Vec<[f64; 4]> = [[s.b.x, s.b.z, 3.2, 5.5]]
+    for g in s.gaeste.l { if g.im { h.push([g.ix, g.iz, 0.9, 1.5]) } }
+    s.schwaene.schritt(db, s.T, h, s.b, s.welt)
+    for i in 0..SN { s.schwaene.lage(i, s.T, s.see) }
+    G.tex_teil_f(TEX2, s.schwaene.tex, 0, 0, SBR.to_u32(), SN.to_u32(), RGBA, s.schwaene.kn)
+}
+pub fn Schwaene.zeichne(s: Schwaene, C: V3, k: Kegel, mobil: bool, spiegel: bool) needs { G } {
+    let d = schwan_weit(C)
+    if !s.da || d > (if mobil && spiegel { 120.0 } else if mobil { 380.0 } else { 700.0 }) || !k.sieht(SMX - C.x, -C.y, SMZ - C.z, 24.0) { return }
+    let nah = d < (if mobil { 24.0 } else { 70.0 }) && !(mobil && spiegel)
+    G.nutze(s.p)
+    G.tex_an(7, TEX2, s.tex)
+    G.f3(s.lo[0], SMX - C.x, -C.y, SMZ - C.z)
+    G.i1(s.lo[1], s.stoff.to_i32())
+    for n in s.netze { G.f2(s.lo[2], n.z0, n.dz)
+        G.vao_an(if nah { n.nah } else { n.fern })
+        G.elemente_n(DREI, if nah { n.nn } else { n.nf }, U16, 0, n.zahl) }
+}
+pub fn Schwaene.schatten(s: Schwaene, c: V3) needs { G } {
+    if !s.da || schwan_weit(c) > 34.0 { return }
+    G.nutze(s.ps)
+    G.tex_an(7, TEX2, s.tex)
+    G.f3(s.ls[0], SMX - c.x, -c.y, SMZ - c.z)
+    for n in s.netze { G.f2(s.ls[1], n.z0, n.dz)
+        G.vao_an(n.nah)
+        G.elemente_n(DREI, n.nn, U16, 0, n.zahl) }
+}

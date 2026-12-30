@@ -10,6 +10,10 @@ Mit dem Elektroboot über den echten Attersee, direkt im Browser. Gelände, Ufer
 
 ![Fahrt am Westufer](app/vorschau.jpg)
 
+## Badeplatz
+
+Gelände, Holzwand, Steinkorb, Stiegen und Hecke sind genau vermessen und begehbar. 13 Badegäste bewegen sich, am Griller raucht es, davor zieht eine Schwanenfamilie ihre Runde. Die Daten (`app/data/platz.bin`, `leute.bin`, `schwaene.bin`) sind dieselben wie in der JavaScript-Fassung, gezeichnet werden sie von `spiel/platz.blood`, `gaeste.blood` und `schwaene.blood`.
+
 ## GTA-Modus: Grand Theft Attersee
 
 Im Hauptmenü anklicken. Der See ist voller Verrückter in Haien, Badewannen, Maßkrügen und Leberkässemmeln, und einige werfen Mollis. Du auch.

@@ -121,6 +121,24 @@ fn Gang.greif(g: Gang, mut m: Modell, w: f64) {
         } }
     }
 }
+/// Daumen beugen: er legt sich um den Lenkradkranz zum Zeigefinger hin
+pub fn Gang.daumen(g: Gang, mut m: Modell) {
+    if !g.da { return }
+    let we: [f64; 3] = [0.22, 0.42, 0.50]
+    for s in 0u64..2 {
+        let d: [u64; 3] = if s == 0 { [m.finde("d0.L"), m.finde("d1.L"), m.finde("d2.L")] } else { [m.finde("d0.R"), m.finde("d1.R"), m.finde("d2.R")] }
+        if d[0] == 9999 || d[1] == 9999 || d[2] == 9999 { return }
+        for i in 0u64..3 {
+            let (o, _) = g.lage_k(m, d[i])
+            let (a, _) = g.lage_k(m, d[if i == 2 { 1 } else { i }])
+            let (b, _) = g.lage_k(m, d[if i == 2 { 2 } else { i + 1 }])
+            let r = b.minus(a).norm()
+            let z = g.fing(m, 19 + s * 3).minus(o).norm()
+            let w = atan2(r.kreuz(z).norm().dot(r.kreuz(z)), r.dot(z)) * we[i]
+            if w > 0.02 { g.dreh_k(mut m, d[i], qachse(r.kreuz(z).norm(), w)) }
+        }
+    }
+}
 /// v = Tempo, dreh = Drehwunsch; land/wasser
 pub fn Gang.update(mut g: Gang, mut m: Modell, dt: f64, v: f64, dreh: f64, wasser: bool) {
     if !g.da { return }

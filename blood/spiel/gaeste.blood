@@ -1,0 +1,235 @@
+// Badegaeste (data/leute.bin, siehe tools/platz.py): 13 Leute mit Bewegungsspuren, Moebel, Griller, Luftmatratze. Knochen als Doppelquaternionen in einer Textur
+namespace cruiser
+
+const GKN: u64 = 19
+const GHALS: u64 = 3
+const GKOPF: u64 = 4
+const GBR: u64 = 40
+/// Werte je gespeichertem Bild: 19 Knochen zu 7 Zahlen
+const GWERTE: u64 = 133
+/// immer: bleibt auch nach Sonnenuntergang (Tische und Griller). im: im Wasser bei ix, iz
+@derive(Copy)
+pub struct Badegast { ort: V3, yaw: f64, hat_bahn: bool = false, bahn: [f64; 3] = [0.0; 3], schwimmt: bool = false, immer: bool = false, bilder: u64 = 1, fps: f64 = 12.0, bahn0: u64 = 0, blick: f64 = 0.0, nacken: V3 = V3 {}, auge: V3 = V3 {}, dreh: f64 = 0.0, wx: f64 = 0.0, wz: f64 = 0.0, im: bool = false, ix: f64 = 0.0, iz: f64 = 0.0 }
+@derive(Copy)
+struct Ding { ort: V3, yaw: f64, schwimmt: bool }
+pub struct Gaeste { da: bool = false, l: Vec<Badegast> = [], d: Vec<Ding> = [], bahn: Vec<i16> = [], kn: Vec<f32> = [], tex: u32 = 0, nah: u32 = 0, fern: u32 = 0, nn: u32 = 0, nf: u32 = 0, hat_glut: bool = false, glut: V3 = V3 {}, neu: bool = true, takt: u64 = 0, dt: f64 = 0.0, n_da: u64 = 999,
+    p: u32 = 0, ps: u32 = 0, lo: [i32; 2] = [0; 2], ls: i32 = 0, stoff: u32 = 0, ox: f64 = 0.0, oz: f64 = 0.0 }
+
+pub fn gaeste_neu() -> Gaeste needs { G } { Gaeste { p: farbig("#define GAST\n"), ps: farbig_tief("#define GAST\n") } }
+pub fn Gaeste.verdrahte(mut g: Gaeste) needs { G } {
+    for p in [g.p, g.ps] { verdrahte(p) }
+    g.lo = [G.ort(g.p, "uO"), G.ort(g.p, "uStoff")]
+    g.ls = G.ort(g.ps, "uO")
+}
+fn jv3(v: std.json.Value, k: str) -> V3 { if v.get_view(k) is .Some(e) { v3(jat(e, 0), jat(e, 1), jat(e, 2)) } else { V3 {} } }
+pub fn Gaeste.lies(mut g: Gaeste, d: [u8], mut w: Welt, mut st: Stoffe) needs { G } {
+    if !w.bad.da || d.len() < 100 { return }
+    let kl = std.bytes.load_u32_le(d, 0).to_u64()
+    if (try std.json.Value.parse_bytes(d[4..4 + kl])).ok() is .Some(j) {
+        let ba = 4 + kl
+        g.ox = w.bad.ox
+        g.oz = w.bad.oz
+        let (po, pn) = teil(j, ba, "p")
+        let V: Vec<u32> = []
+        let n = pn / 3
+        V.reserve(n * 7)
+        let e: [u64; 5] = [0; 5]
+        let nam: [str; 5] = ["n", "s", "k", "g", "c"]
+        for q in 0u64..5 { let (a, b) = teil(j, ba, nam[q])
+            e[q] = a }
+        for i in 0..n { ort16(mut V, d, po + i * 6)
+            for q in e { V.push(std.bytes.load_u32_le(d, q + i * 4)) } }
+        let vb = G.puffer_u(PUF, V, FEST)
+        let vao: [u32; 2] = [0; 2]
+        let zahl: [u32; 2] = [0; 2]
+        for f in 0u64..2 { let (io, m) = teil(j, ba, if f == 0 { "i" } else { "i2" })
+            let ib = G.puffer(IDX, d[io..io + m * 4], FEST)
+            vao[f] = G.vao()
+            zahl[f] = m.to_u32()
+            G.attr(0, vb, 3, I16, 0, 0, 28, 0, 0)
+            G.attr(1, vb, 4, I8, 1, 0, 28, 8, 0)
+            G.attr(3, vb, 4, U8, 0, 1, 28, 12, 0)
+            G.attr(4, vb, 4, U8, 0, 1, 28, 16, 0)
+            G.attr(5, vb, 4, U8, 1, 0, 28, 20, 0)
+            G.attr(2, vb, 4, U8, 1, 0, 28, 24, 0)
+            G.index(ib) }
+        G.vao_an(0)
+        g.nah = vao[0]
+        g.fern = vao[1]
+        g.nn = zahl[0]
+        g.nf = zahl[1]
+        let (bo, bn) = teil(j, ba, "bahn")
+        g.bahn.reserve(bn)
+        for i in 0..bn { g.bahn.push(i16l(d, bo + i * 2).to_i16()) }
+        if j.get_view("gaeste") is .Some(l) { for i in 0..l.len() { if l.at_view(i) is .Some(a) {
+            let q = Badegast { ort: jv3(a, "ort"), yaw: jf(a, "yaw", 0.0), schwimmt: ju(a, "schwimmt", 0) == 1, bilder: ju(a, "bilder", 1), fps: jf(a, "fps", 12.0), bahn0: ju(a, "bahn0", 0), blick: jf(a, "blick", 0.0), nacken: jv3(a, "nacken"), auge: jv3(a, "auge") }
+            if a.get_view("bahn") is .Some(b) { if b.len() == 3 { q.hat_bahn = true
+                q.bahn = [jat(b, 0), jat(b, 1), jat(b, 2)] } }
+            let n1 = js(a, "n")
+            q.immer = n1.starts_with("t") || n1.starts_with("r") || n1.starts_with("g")
+            // Spuren: gespeichert ist der Unterschied zum vorigen Bild
+            for b in 1..q.bilder { for x in q.bahn0 + b * GWERTE..q.bahn0 + (b + 1) * GWERTE { let s = g.bahn[x].to_i32() + g.bahn[x - GWERTE].to_i32()
+                g.bahn[x] = (if s > 32767 { s - 65536 } else if s < -32768 { s + 65536 } else { s }).to_i16() } }
+            if !q.hat_bahn && !q.schwimmt && w.bad.innen(q.ort.x, q.ort.z, 1.0) && q.ort.y - w.bad.hoehe(q.ort.x, q.ort.z) < 0.7 { w.bad.tupf(q.ort.x, q.ort.z, if n1.starts_with("liege") { 0.95 } else { 0.55 }, 0.75) }
+            g.l.push(q)
+        } } }
+        let ng = g.l.len()
+        if j.get_view("dinge") is .Some(l) {
+            g.kn = Vec.filled(GBR * (ng + l.len()) * 4, 0.0f32)
+            for i in 0..l.len() { if l.at_view(i) is .Some(a) {
+                let q = Ding { ort: jv3(a, "ort"), yaw: jf(a, "yaw", 0.0), schwimmt: ju(a, "schwimmt", 0) == 1 }
+                let n1 = js(a, "n")
+                if !q.schwimmt { g.setze(ng + i, 0, qy(q.yaw), v3(q.ort.x - g.ox, q.ort.y, q.ort.z - g.oz))
+                    g.sicht(ng + i, true)
+                    if w.bad.innen(q.ort.x, q.ort.z, 1.0) && q.ort.y - w.bad.hoehe(q.ort.x, q.ort.z) < 0.7 { w.bad.tupf(q.ort.x, q.ort.z, if n1.starts_with("liege") { 0.95 } else { 0.55 }, 0.75) } }
+                if n1 == "grill" { g.hat_glut = true
+                    g.glut = v3(q.ort.x, q.ort.y + 0.8, q.ort.z) }
+                g.d.push(q)
+            } } }
+        w.bad.dunkel()
+        g.tex = G.tex(TEX2, RAND, NAH, NAH, 1)
+        G.tex_daten_f(TEX2, g.tex, RGBA32F, GBR.to_u32(), (ng + g.d.len()).to_u32(), RGBA, g.kn)
+        g.stoff = st.dazu("b:badegast", Stoff { rau: 0.6 }).to_u32()
+        g.da = true
+        w.s_alt.x = 1e9
+    }
+}
+/// Doppelquaternion eines Knochens ablegen (o = Nummer des ersten Werts)
+pub fn doppelq(mut D: Vec<f32>, o: u64, q: Q, t: V3) {
+    let w: [f64; 8] = [q.x, q.y, q.z, q.w, 0.5 * (t.x * q.w + t.y * q.z - t.z * q.y), 0.5 * (t.y * q.w + t.z * q.x - t.x * q.z), 0.5 * (t.z * q.w + t.x * q.y - t.y * q.x), -0.5 * (t.x * q.x + t.y * q.y + t.z * q.z)]
+    for i in 0u64..8 { D[o + i] = w[i].to_f32() }
+}
+fn Gaeste.setze(mut g: Gaeste, z: u64, k: u64, q: Q, t: V3) { doppelq(mut g.kn, (z * GBR + k * 2) * 4, q, t) }
+fn Gaeste.sicht(mut g: Gaeste, z: u64, an: bool) { g.kn[(z * GBR + 38) * 4 + 1] = if an { 1.0f32 } else { 0.0f32 } }
+fn Gaeste.bewege(mut g: Gaeste, i: u64, T: f64, dt: f64, C: V3, see: See, B: Boot) {
+    let a = g.l[i]
+    let p = a.ort
+    let yaw = a.yaw
+    if a.hat_bahn { let w = T * ZPI / a.bahn[2] + 1.3
+        let s = sin(w)
+        let c = cos(w)
+        let u = a.bahn[0] * c
+        let v = a.bahn[1] * s
+        let du = -a.bahn[0] * s
+        let dv = a.bahn[1] * c
+        p.x += -0.4216 * u - 0.9068 * v
+        p.z += 0.9068 * u - 0.4216 * v
+        yaw = atan2(-0.4216 * du - 0.9068 * dv, 0.9068 * du - 0.4216 * dv) }
+    let W = qy(yaw)
+    let sy = sin(yaw)
+    let cy = cos(yaw)
+    a.im = false
+    if a.hat_bahn || a.schwimmt {
+        // dem Boot ausweichen, danach langsam zurueck
+        let ex = p.x + a.wx - B.x
+        let ez = p.z + a.wz - B.z
+        let l = hypot(ex, ez)
+        if l < 7.0 { let f = min(2.6, 7.0 - l) * dt / max(l, 0.3)
+            a.wx += ex * f
+            a.wz += ez * f } else { let f = exp(-dt * 0.12)
+            a.wx *= f
+            a.wz *= f }
+        p.x += a.wx
+        p.z += a.wz
+        if a.schwimmt {
+            let v = see.hoehe(p.x + 0.85 * sy, p.z + 0.85 * cy, T)
+            let h = see.hoehe(p.x - 0.75 * sy, p.z - 0.75 * cy, T)
+            let li = see.hoehe(p.x + 0.32 * cy, p.z - 0.32 * sy, T)
+            let re = see.hoehe(p.x - 0.32 * cy, p.z + 0.32 * sy, T)
+            p.y += (v + h + li + re) / 4.0
+            W = W.mal(q4(-(v - h) / 1.6 * 0.4, 0.0, (li - re) / 0.64 * 0.35, 1.0).norm()) }
+        else { p.y += see.hoehe(p.x + 0.3 * sy, p.z + 0.3 * cy, T) * 0.8 } }
+    if a.hat_bahn || a.schwimmt || p.y < -0.5 { a.im = true
+        a.ix = p.x
+        a.iz = p.z }
+    // Knochen zwischen zwei gespeicherten Bildern
+    let t = rest((T + i.to_f64() * 3.7) * a.fps, a.bilder.to_f64())
+    let i0 = min(floor(t), a.bilder.to_f64() - 1.0).to_u64()
+    let f = t - i0.to_f64()
+    let a0 = a.bahn0 + i0 * GWERTE
+    let b0 = a.bahn0 + (i0 + 1) % a.bilder * GWERTE
+    let q: [Q; 19] = [Q {}; 19]
+    let v: [V3; 19] = [V3 {}; 19]
+    for k in 0..GKN { let x: [f64; 14] = [0.0; 14]
+        for e in 0u64..7 { x[e] = g.bahn[a0 + k * 7 + e].to_f64()
+            x[e + 7] = g.bahn[b0 + k * 7 + e].to_f64() }
+        let s = if x[0] * x[7] + x[1] * x[8] + x[2] * x[9] + x[3] * x[10] < 0.0 { -f } else { f }
+        q[k] = q4(x[0] * (1.0 - f) + x[7] * s, x[1] * (1.0 - f) + x[8] * s, x[2] * (1.0 - f) + x[9] * s, x[3] * (1.0 - f) + x[10] * s).norm()
+        v[k] = v3(mix(x[4], x[11], f), mix(x[5], x[12], f), mix(x[6], x[13], f)).mal(1.0 / 8000.0) }
+    // steht man nahe, dreht sich der Kopf langsam her
+    if a.blick > 0.0 {
+        let na = q[GHALS].dreh(a.nacken).plus(v[GHALS])
+        let hx = C.x - p.x
+        let hz = C.z - p.z
+        let h = v3(hx * cy - hz * sy - na.x, C.y - p.y - na.y, hx * sy + hz * cy - na.z)
+        let weit = h.laenge()
+        let r = q[GKOPF].dreh(v3(a.auge.x - a.nacken.x, 0.0, a.auge.z - a.nacken.z))
+        let wk = atan2(r.x, r.z)
+        let soll: f64 = 0.0
+        if weit < 7.5 { let w = wdiff(atan2(h.x, h.z) - wk)
+            let gr = 1.05 - 0.5 * abs(wk)
+            if abs(w) < 2.1 { soll = klemm(w, -gr, gr) * k01((7.5 - weit) / 2.5) * a.blick * (0.55 + 0.45 * sin(T * 0.43 + i.to_f64() * 3.7)) } }
+        a.dreh += (soll - a.dreh) * (1.0 - exp(-dt * 2.6))
+        if abs(a.dreh) > 1e-4 { for (k, st) in [(GHALS, 0.4f64), (GKOPF, 1.0)] { let u = qy(a.dreh * st)
+            q[k] = u.mal(q[k])
+            v[k] = u.dreh(v[k].minus(na)).plus(na) } } }
+    let o = v3(p.x - g.ox, p.y, p.z - g.oz)
+    for k in 0..GKN { g.setze(i, k, W.mal(q[k]), W.dreh(v[k]).plus(o)) }
+    g.kn[(i * GBR + 38) * 4] = (0.0045 * sin((T + i.to_f64() * 3.7) * (1.35 + 0.05 * (i % 4).to_f64()))).to_f32()
+    if a.schwimmt { for e in 0..g.d.len() { if g.d[e].schwimmt { let z = g.l.len() + e
+        g.setze(z, 0, W, o)
+        g.sicht(z, true) } } }
+    g.l[i] = a
+}
+/// ein Bild weiter; w.s_alt wird verworfen, wenn jemand kommt oder geht
+pub fn Spiel.gaeste_update(mut s: Spiel, dt: f64) needs { G, W } {
+    if !s.gaeste.da { return }
+    let C = s.kam.ort
+    let mob = s.mobil
+    let d = hypot(C.x - s.gaeste.ox, C.z - s.gaeste.oz)
+    let regen = s.e.regen > 0.3
+    if s.gaeste.hat_glut && !regen && d < 90.0 && zz() < dt * (if mob { 5.0 } else { 9.0 }) {
+        let r = zz()
+        let q = s.gaeste.glut
+        s.fx.neu(Teil { a: RAUCH, x: q.x + zm() * 0.26, y: q.y + 0.05, z: q.z + zm() * 0.2, vx: 0.12 + s.e.wind * 0.5, vy: 0.55 + r * 0.35, vz: 0.05 + s.e.wind * 0.2, gr: 0.07, L: 2.4 + r * 1.4, bis: 0.42, k: 0.25, f: 0.62, br: 0.07 }) }
+    if !s.gaeste.neu && d > 260.0 { return }
+    s.gaeste.takt += 1
+    s.gaeste.dt += dt
+    if !s.gaeste.neu && d > (if mob { 20.0 } else { 90.0 }) && s.gaeste.takt % 2 != 0 { return }
+    s.gaeste.neu = false
+    let db = min(0.1, s.gaeste.dt)
+    s.gaeste.dt = 0.0
+    // bei Regen gehen alle heim, nach Sonnenuntergang bleiben nur Tische und Griller
+    let n: u64 = 0
+    for i in 0..s.gaeste.l.len() {
+        let an = !regen && (s.himmel.sonne.y > -0.06 || s.gaeste.l[i].immer)
+        s.gaeste.l[i].im = false
+        s.gaeste.sicht(i, an)
+        if an { n += 1
+            s.gaeste.bewege(i, s.T, db, C, s.see, s.b) } }
+    G.tex_teil_f(TEX2, s.gaeste.tex, 0, 0, GBR.to_u32(), (s.gaeste.l.len() + s.gaeste.d.len()).to_u32(), RGBA, s.gaeste.kn)
+    if n != s.gaeste.n_da { s.gaeste.n_da = n
+        s.welt.s_alt.x = 1e9 }
+}
+pub fn Gaeste.zeichne(g: Gaeste, C: V3, k: Kegel, mobil: bool, spiegel: bool) needs { G } {
+    let d = hypot(C.x - g.ox, C.z - g.oz)
+    if !g.da || (mobil && spiegel) || d > (if mobil { 420.0 } else { 900.0 }) || !k.sieht(g.ox - C.x, 1.0 - C.y, g.oz - 2.0 - C.z, 32.0) { return }
+    let nah = d < (if mobil { 30.0 } else { 95.0 })
+    G.nutze(g.p)
+    G.tex_an(7, TEX2, g.tex)
+    G.f3(g.lo[0], g.ox - C.x, -C.y, g.oz - C.z)
+    G.i1(g.lo[1], g.stoff.to_i32())
+    G.an(SEITE)
+    G.vao_an(if nah { g.nah } else { g.fern })
+    G.elemente(DREI, if nah { g.nn } else { g.nf }, U32, 0)
+    G.aus(SEITE)
+}
+/// Tiefe allein; c = Ursprung der Schattenkarte
+pub fn Gaeste.schatten(g: Gaeste, c: V3, weit: f64, nah: bool) needs { G } {
+    if !g.da || hypot(c.x - g.ox, c.z - g.oz) > weit { return }
+    G.nutze(g.ps)
+    G.tex_an(7, TEX2, g.tex)
+    G.f3(g.ls, g.ox - c.x, -c.y, g.oz - c.z)
+    G.vao_an(if nah { g.nah } else { g.fern })
+    G.elemente(DREI, if nah { g.nn } else { g.nf }, U32, 0)
+}

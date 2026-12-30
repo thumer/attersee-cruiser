@@ -1,0 +1,368 @@
+// Badeplatz (data/platz.bin, siehe tools/platz.py): genaues Gelaende, Einbauten aus Holz, Stein und Metall, Mauersteine, Pflanzen, Trittkarte
+namespace cruiser
+
+/// Einbauten eines Stoffs
+@derive(Copy)
+struct BadTeil { vao: u32, n: u32, stoff: u32 }
+/// Mauersteine eines Abschnitts von 8 m in zwei Feinheiten; m, r: Kugel darum
+@derive(Copy)
+struct BadStein { fein: u32, grob: u32, n: u32, m: V3, r: f64 }
+struct BadP { land: u32 = 0, fest: u32 = 0, stein: u32 = 0, s_fest: u32 = 0, s_stein: u32 = 0, l_land: [i32; 2] = [0; 2], l_fest: [i32; 2] = [0; 2], l_stein: [i32; 2] = [0; 2], l_sfest: i32 = 0, l_sstein: i32 = 0 }
+pub struct Bad { da: bool = false, roh: Vec<u8> = [], x0: f64 = 0.0, z0: f64 = 0.0, x1: f64 = 0.0, z1: f64 = 0.0, nx: u64 = 0, nz: u64 = 0, ox: f64 = 0.0, oz: f64 = 0.0, tx: f64 = 0.0, tz: f64 = 0.0, tnx: u64 = 0, tnz: u64 = 0,
+    H: Vec<f32> = [], V: Vec<f32> = [], art: Vec<u8> = [], kahl: Vec<u8> = [], tr: Vec<i16> = [], baum: Vec<f64> = [], teile: Vec<BadTeil> = [], steine: Vec<BadStein> = [], g_vao: u32 = 0, g_n: u32 = 0, ef: u32 = 0, eg: u32 = 0,
+    artt: u32 = 0, aot: u32 = 0, stoff_stein: u32 = 0, p: BadP = BadP {} }
+
+// ---------- Datei: Kopf als JSON, dahinter Felder
+pub fn teil(j: std.json.Value, basis: u64, n: str) -> (u64, u64) {
+    if j.get_view("teile") is .Some(t) { if t.get_view(n) is .Some(e) { return (basis + ju(e, "ab", 0), ju(e, "n", 0)) } }
+    (0, 0)
+}
+@inline pub fn i16l(d: [u8], at: u64) -> i32 { let v = std.bytes.load_u16_le(d, at).to_i32()
+    if v > 32767 { v - 65536 } else { v } }
+/// drei Kurzzahlen und eine Null als zwei Worte
+@inline pub fn ort16(mut v: Vec<u32>, d: [u8], at: u64) { v.push(std.bytes.load_u32_le(d, at))
+    v.push(std.bytes.load_u16_le(d, at + 4).to_u32()) }
+@inline pub fn drei8(d: [u8], at: u64) -> u32 { d[at].to_u32() | (d[at + 1].to_u32() << 8) | (d[at + 2].to_u32() << 16) }
+
+const G_PBRTEILE: str = "#define FARBIG\n#define S2B .0003\n#define S2P .0006\n"
+pub fn farbig(was: str) -> u32 needs { G } { let d: str = ""
+    d.push(G_PBRTEILE)
+    d.push(was)
+    shader(d, [G_STOFFE, G_MODELL_VS], [G_DUNST, G_OBER, G_LICHT, G_PBR, G_ORT, G_MODELL_FS]) }
+pub fn farbig_tief(was: str) -> u32 needs { G } { let d: str = "#define FARBIG\n"
+    d.push(was)
+    shader(d, [G_STOFFE, G_MODELL_VS], [G_TIEFE_FS]) }
+pub fn bad_neu(ufern: str) -> Bad needs { G } {
+    let b = Bad {}
+    let d: str = "#define PLATZ\n#define S2B .00022\n#define S2P .0006\n"
+    d.push(ufern)
+    b.p.land = shader(d, [LAND_VS], [G_ORT, G_DUNST, G_OBER, G_LICHT, G_UFER, G_PL, G_PLATZ, LAND_FS])
+    b.p.fest = farbig("#define FEST\n")
+    b.p.stein = farbig("#define STEINE\n")
+    b.p.s_fest = farbig_tief("#define FEST\n")
+    b.p.s_stein = farbig_tief("#define STEINE\n")
+    b
+}
+pub fn Bad.verdrahte(mut b: Bad) needs { G } {
+    for p in [b.p.land, b.p.fest, b.p.stein, b.p.s_fest, b.p.s_stein] { verdrahte(p) }
+    b.p.l_land = [G.ort(b.p.land, "uO"), G.ort(b.p.land, "uPl")]
+    b.p.l_fest = [G.ort(b.p.fest, "uO"), G.ort(b.p.fest, "uStoff")]
+    b.p.l_stein = [G.ort(b.p.stein, "uO"), G.ort(b.p.stein, "uStoff")]
+    b.p.l_sfest = G.ort(b.p.s_fest, "uO")
+    b.p.l_sstein = G.ort(b.p.s_stein, "uO")
+}
+
+// ---------- Abfragen
+@inline pub fn Bad.innen(b: Bad, x: f64, z: f64, r: f64) -> bool { b.da && x > b.x0 + r && z > b.z0 + r && x < b.x1 - r && z < b.z1 - r }
+pub fn Bad.hoehe(b: Bad, x: f64, z: f64) -> f64 {
+    let u = (x - b.x0) * 4.0
+    let v = (z - b.z0) * 4.0
+    let i = min(b.nx.to_f64() - 2.0, floor(u))
+    let j = min(b.nz.to_f64() - 2.0, floor(v))
+    let a = u - i
+    let c = v - j
+    let q = j.to_u64() * b.nx + i.to_u64()
+    (b.H[q].to_f64() * (1.0 - a) + b.H[q + 1].to_f64() * a) * (1.0 - c) + (b.H[q + b.nx].to_f64() * (1.0 - a) + b.H[q + b.nx + 1].to_f64() * a) * c
+}
+/// Hoehe zum Gehen (Boden, Decks, Treppen): 500 wo etwas steht, 999 ausserhalb der Karte
+pub fn Bad.tritt(b: Bad, x: f64, z: f64) -> f64 {
+    if !b.innen(x, z, 0.0) { return 999.0 }
+    let u = (x - b.tx) * 4.0
+    let v = (z - b.tz) * 4.0
+    if u < 0.0 || v < 0.0 || u >= b.tnx.to_f64() - 1.0 || v >= b.tnz.to_f64() - 1.0 { return 999.0 }
+    let i = floor(u)
+    let j = floor(v)
+    let a = u - i
+    let c = v - j
+    let o = j.to_u64() * b.tnx + i.to_u64()
+    let m = b.tr[(if c < 0.5 { o } else { o + b.tnx }) + (if a < 0.5 { 0u64 } else { 1u64 })].to_f64()
+    if m > 32000.0 { return 500.0 }
+    let h: [f64; 4] = [b.tr[o].to_f64(), b.tr[o + 1].to_f64(), b.tr[o + b.tnx].to_f64(), b.tr[o + b.tnx + 1].to_f64()]
+    for q in 0u64..4 { if h[q] > 32000.0 { h[q] = m } }
+    max(b.hoehe(x, z), ((h[0] * (1.0 - a) + h[1] * a) * (1.0 - c) + (h[2] * (1.0 - a) + h[3] * a) * c) / 500.0)
+}
+/// Grashoehe 0..1
+pub fn Bad.gras(b: Bad, x: f64, z: f64) -> f64 {
+    let i = (std.f64.round((z - b.z0) * 4.0) * b.nx.to_f64() + std.f64.round((x - b.x0) * 4.0)).to_u64()
+    if i >= b.art.len() || b.kahl[i] != 0 { return 0.0 }
+    if b.art[i] == 1 { 0.75 } else if b.art[i] == 7 { 1.0 } else { 0.0 }
+}
+/// am Rand in das umgebende Gelaende uebergehen, unter Wasser weicher
+fn Welt.bad_misch(w: Welt, x: f64, z: f64, h: f64) -> f64 {
+    let d = min(min(x - w.bad.x0, z - w.bad.z0), min(w.bad.x1 - x, w.bad.z1 - z))
+    let R = 4.0 + 14.0 * k01((-0.5 - h) / 1.5)
+    if d >= R { return h }
+    let t = k01((d - 0.5) / (R - 0.5))
+    let a = t * t * (3.0 - 2.0 * t)
+    w.boden0(x, z) * (1.0 - a) + h * a
+}
+
+// ---------- Aufbau
+pub fn Welt.baue_bad(mut w: Welt, mut st: Stoffe) needs { G } {
+    let d = move w.bad.roh
+    w.bad.roh = []
+    if d.len() < 100 { return }
+    let kl = std.bytes.load_u32_le(d, 0).to_u64()
+    if (try std.json.Value.parse_bytes(d[4..4 + kl])).ok() is .Some(j) {
+        let ba = 4 + kl
+        w.bad.x0 = jf(j, "x0", 0.0)
+        w.bad.z0 = jf(j, "z0", 0.0)
+        w.bad.nx = ju(j, "nx", 0)
+        w.bad.nz = ju(j, "nz", 0)
+        w.bad.ox = jf(j, "ox", 0.0)
+        w.bad.oz = jf(j, "oz", 0.0)
+        w.bad.tx = jf(j, "tx", 0.0)
+        w.bad.tz = jf(j, "tz", 0.0)
+        w.bad.tnx = ju(j, "tnx", 0)
+        w.bad.tnz = ju(j, "tnz", 0)
+        let nx = w.bad.nx
+        let nz = w.bad.nz
+        w.bad.x1 = w.bad.x0 + (nx - 1).to_f64() / 4.0
+        w.bad.z1 = w.bad.z0 + (nz - 1).to_f64() / 4.0
+        // Hoehen: je Zeile der Unterschied zum Nachbarn
+        let (ho, hn) = teil(j, ba, "hoehe")
+        w.bad.H = Vec.filled(nx * nz, 0.0f32)
+        for y in 0..nz { let h: i32 = 0
+            for x in 0..nx { h += i16l(d, ho + (y * nx + x) * 2)
+                if h > 32767 { h -= 65536 } else if h < -32768 { h += 65536 }
+                w.bad.H[y * nx + x] = w.bad_misch(w.bad.x0 + x.to_f64() / 4.0, w.bad.z0 + y.to_f64() / 4.0, h.to_f64() / 500.0).to_f32() } }
+        let (ar, an) = teil(j, ba, "art")
+        w.bad.art = d[ar..ar + an].to_vec()
+        w.bad.artt = G.tex(TEX2, RAND, NAH, NAH, 1)
+        G.tex_daten(TEX2, w.bad.artt, R8, nx.to_u32(), nz.to_u32(), 0, ROT, U8, d[ar..ar + an])
+        let (to, tn) = teil(j, ba, "tritt")
+        w.bad.tr.reserve(tn)
+        for i in 0..tn { w.bad.tr.push(i16l(d, to + i * 2).to_i16()) }
+        let (bo, bn) = teil(j, ba, "baum")
+        for i in 0..bn { w.bad.baum.push(lf(d, bo + i * 4).to_f64()) }
+        w.bad_grund(d, j, ba)
+        w.bad.da = true
+        w.bad.fest(d, j, ba, mut st)
+        w.bad.mauer(d, j, ba, mut st)
+        w.bad.nischen(d, j, ba)
+        w.s_alt.x = 1e9
+    }
+}
+/// Gelaendenetz mit gemittelten Normalen
+fn Welt.bad_grund(mut w: Welt, d: [u8], j: std.json.Value, ba: u64) needs { G } {
+    let (po, pn) = teil(j, ba, "grund_p")
+    let (io, zahl) = teil(j, ba, "grund_i")
+    let n = pn / 3
+    let P: Vec<V3> = []
+    for i in 0..n { let x = i16l(d, po + i * 6).to_f64() / 900.0
+        let z = i16l(d, po + i * 6 + 4).to_f64() / 900.0
+        P.push(v3(x, w.bad_misch(x + w.bad.ox, z + w.bad.oz, i16l(d, po + i * 6 + 2).to_f64() / 900.0), z)) }
+    let N: Vec<V3> = Vec.filled(n, V3 {})
+    for f in 0..zahl / 3 { let e: [u64; 3] = [0; 3]
+        for q in 0u64..3 { e[q] = std.bytes.load_u16_le(d, io + (f * 3 + q) * 2).to_u64() }
+        let k = P[e[1]].minus(P[e[0]]).kreuz(P[e[2]].minus(P[e[0]]))
+        for q in e { N[q] = N[q].plus(k) } }
+    let V: Vec<u32> = []
+    for i in 0..n { let k = N[i].norm()
+        ecke(mut V, P[i].x, P[i].y, P[i].z, k.x, k.y, k.z, 0) }
+    let vb = G.puffer_u(PUF, V, FEST)
+    let ib = G.puffer(IDX, d[io..io + zahl * 2], FEST)
+    w.bad.g_vao = G.vao()
+    w.bad.g_n = zahl.to_u32()
+    G.attr(0, vb, 3, F32, 0, 0, 20, 0, 0)
+    G.attr(1, vb, 4, I16, 1, 0, 20, 12, 0)
+    G.index(ib)
+    G.vao_an(0)
+}
+const BADTEILE: [str; 4] = ["holz", "stein", "glatt", "metall"]
+fn Bad.fest(mut b: Bad, d: [u8], j: std.json.Value, ba: u64, mut st: Stoffe) needs { G } {
+    let m: [(str, f64); 4] = [("holzgrau", 0.82), ("felsstein", 0.92), ("platzglatt", 0.62), ("aluminium", 0.42)]
+    for i in 0u64..4 {
+        let (name, rau) = m[i]
+        let (po, pn) = teil(j, ba, "${BADTEILE[i]}_p")
+        let (no, nn) = teil(j, ba, "${BADTEILE[i]}_n")
+        let (co, cn) = teil(j, ba, "${BADTEILE[i]}_c")
+        let (io, zahl) = teil(j, ba, "${BADTEILE[i]}_i")
+        let V: Vec<u32> = []
+        V.reserve(pn / 3 * 4)
+        for k in 0..pn / 3 { ort16(mut V, d, po + k * 6)
+            V.push(drei8(d, no + k * 3))
+            V.push(drei8(d, co + k * 3)) }
+        let vb = G.puffer_u(PUF, V, FEST)
+        let ib = G.puffer(IDX, d[io..io + zahl * 2], FEST)
+        let vao = G.vao()
+        G.attr(0, vb, 3, I16, 0, 0, 16, 0, 0)
+        G.attr(1, vb, 4, I8, 1, 0, 16, 8, 0)
+        G.attr(2, vb, 4, U8, 1, 0, 16, 12, 0)
+        G.index(ib)
+        b.teile.push(BadTeil { vao, n: zahl.to_u32(), stoff: st.dazu("b:$name", stoff_flotte(name, Stoff { rau: rau })).to_u32() })
+    }
+    G.vao_an(0)
+}
+/// Bruchstein: zum Wuerfel gedrueckte Kugel aus einem Ikosaeder, kantig; Ort und Normale
+fn bruchstein(fein: bool) -> Vec<f32> {
+    let t = (1.0 + sqrt(5.0)) / 2.0
+    let P: Vec<V3> = []
+    for (a, b, c) in [(-1.0f64, t, 0.0f64), (1.0, t, 0.0), (-1.0, -t, 0.0), (1.0, -t, 0.0), (0.0, -1.0, t), (0.0, 1.0, t), (0.0, -1.0, -t), (0.0, 1.0, -t), (t, 0.0, -1.0), (t, 0.0, 1.0), (-t, 0.0, -1.0), (-t, 0.0, 1.0)] { P.push(v3(a, b, c).norm()) }
+    let I: [u64; 60] = [0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8, 3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1]
+    let E: Vec<V3> = []
+    for f in 0u64..20 { let a = P[I[f * 3]]
+        let b = P[I[f * 3 + 1]]
+        let c = P[I[f * 3 + 2]]
+        if fein { let ab = a.plus(b).norm()
+            let bc = b.plus(c).norm()
+            let ca = c.plus(a).norm()
+            for q in [a, ab, ca, b, bc, ab, c, ca, bc, ab, bc, ca] { E.push(q) } }
+        else { for q in [a, b, c] { E.push(q) } } }
+    for i in 0..E.len() { let v = E[i]
+        let m = pow(max(max(abs(v.x), abs(v.y)), abs(v.z)), 0.62)
+        E[i] = v.mal((0.98 + 0.13 * sin(v.x * 3.7 + 1.0) * sin(v.z * 4.3 + 0.5) + 0.09 * sin(v.y * 6.1 + v.x * 3.0)) / m * (if fein { 0.86 } else { 0.93 })) }
+    let V: Vec<f32> = []
+    for f in 0..E.len() / 3 { let n = E[f * 3 + 1].minus(E[f * 3]).kreuz(E[f * 3 + 2].minus(E[f * 3])).norm()
+        for q in 0u64..3 { let p = E[f * 3 + q]
+            for x in [p.x, p.y, p.z, n.x, n.y, n.z] { V.push(x.to_f32()) } } }
+    V
+}
+fn Bad.mauer(mut b: Bad, d: [u8], j: std.json.Value, ba: u64, mut st: Stoffe) needs { G } {
+    let (mo, mn) = teil(j, ba, "stein_m")
+    let (oo, on) = teil(j, ba, "stein_o")
+    let (to, n) = teil(j, ba, "stein_t")
+    let v1 = bruchstein(true)
+    let v0 = bruchstein(false)
+    b.ef = (v1.len() / 6).to_u32()
+    b.eg = (v0.len() / 6).to_u32()
+    let b1 = G.puffer_f(PUF, v1, FEST)
+    let b0 = G.puffer_f(PUF, v0, FEST)
+    b.stoff_stein = st.dazu("b:mauerstein", stoff_flotte("felsstein", Stoff { rau: 0.93 })).to_u32()
+    for zi in 0u64..17 { let z = zi.to_f64() - 8.0
+        let I: Vec<f32> = []
+        let lo = v3(1e9, 1e9, 1e9)
+        let hi = v3(-1e9, -1e9, -1e9)
+        for i in 0..n {
+            if floor(i16l(d, oo + i * 6 + 4).to_f64() / 7200.0) != z { continue }
+            let a: [f64; 9] = [0.0; 9]
+            for q in 0u64..9 { a[q] = i16l(d, mo + (i * 9 + q) * 2).to_f64() / 20000.0 }
+            let o = v3(i16l(d, oo + i * 6).to_f64() / 900.0, i16l(d, oo + i * 6 + 2).to_f64() / 900.0, i16l(d, oo + i * 6 + 4).to_f64() / 900.0)
+            lo = v3(min(lo.x, o.x), min(lo.y, o.y), min(lo.z, o.z))
+            hi = v3(max(hi.x, o.x), max(hi.y, o.y), max(hi.z, o.z))
+            let h = 0.17 + 0.22 * d[to + i].to_f64() / 255.0
+            let u = rest(i.to_f64() * 0.618, 1.0)
+            for x in [a[0], a[3], a[6], o.x, a[1], a[4], a[7], o.y, a[2], a[5], a[8], o.z, h * (1.02 + 0.10 * u), h, h * (0.90 - 0.10 * u), 1.0] { I.push(x.to_f32()) }
+        }
+        if I.len() == 0 { continue }
+        let vi = G.puffer_f(PUF, I, FEST)
+        let vao: [u32; 2] = [0; 2]
+        for f in 0u64..2 { let vb = if f == 0 { b0 } else { b1 }
+            vao[f] = G.vao()
+            G.attr(0, vb, 3, F32, 0, 0, 24, 0, 0)
+            G.attr(1, vb, 3, F32, 0, 0, 24, 12, 0)
+            G.attr(2, vi, 4, F32, 0, 0, 64, 48, 1)
+            for q in 0u32..3 { G.attr(3 + q, vi, 4, F32, 0, 0, 64, q * 16, 1) } }
+        b.steine.push(BadStein { fein: vao[1], grob: vao[0], n: (I.len() / 16).to_u32(), m: lo.plus(hi).mal(0.5), r: hi.minus(lo).laenge() * 0.5 + 0.6 })
+    }
+    G.vao_an(0)
+}
+/// weiche Verschattung: rundum einen Fleck eintragen
+pub fn Bad.tupf(mut b: Bad, x: f64, z: f64, r: f64, s: f64) {
+    let u = (x - b.x0) * 4.0
+    let v = (z - b.z0) * 4.0
+    let R = r * 4.0
+    let j0 = max(0.0, std.f64.ceil(v - R))
+    let j1 = min(b.nz.to_f64() - 1.0, floor(v + R))
+    let i0 = max(0.0, std.f64.ceil(u - R))
+    let i1 = min(b.nx.to_f64() - 1.0, floor(u + R))
+    let j = j0
+    while j <= j1 { let i = i0
+        while i <= i1 { let e = hypot(i - u, j - v) / R
+            if e < 1.0 { let q = j.to_u64() * b.nx + i.to_u64()
+                b.V[q] = (b.V[q].to_f64() + s * (1.0 - e * e)).to_f32() }
+            i += 1.0 }
+        j += 1.0 }
+}
+/// Verschattung als Bild hochladen
+pub fn Bad.dunkel(mut b: Bad) needs { G } {
+    let D: Vec<u8> = []
+    D.reserve(b.V.len())
+    for v in b.V { D.push((255.0 * (0.22 + 0.78 * exp(-v.to_f64()))).to_u8()) }
+    if b.aot == 0 { b.aot = G.tex(TEX2, RAND, LIN, LIN, 1) }
+    G.tex_daten(TEX2, b.aot, R8, b.nx.to_u32(), b.nz.to_u32(), 0, ROT, U8, D)
+}
+/// Boden unter Moebeln, Mauern und Straeuchern im Viertelmeter-Raster abdunkeln; unter Platten und Decks waechst kein Gras
+fn Bad.nischen(mut b: Bad, d: [u8], j: std.json.Value, ba: u64) needs { G } {
+    b.V = Vec.filled(b.nx * b.nz, 0.0f32)
+    b.kahl = Vec.filled(b.nx * b.nz, 0u8)
+    for t in 0u64..4 {
+        let (po, pn) = teil(j, ba, "${BADTEILE[t]}_p")
+        let (io, zahl) = teil(j, ba, "${BADTEILE[t]}_i")
+        for f in 0..zahl / 3 {
+            let p: [V3; 3] = [V3 {}; 3]
+            for q in 0u64..3 { let a = po + std.bytes.load_u16_le(d, io + (f * 3 + q) * 2).to_u64() * 6
+                p[q] = v3(i16l(d, a).to_f64() / 1000.0, i16l(d, a + 2).to_f64() / 1000.0, i16l(d, a + 4).to_f64() / 1000.0) }
+            let m = p[0].plus(p[1]).plus(p[2]).mal(1.0 / 3.0)
+            let x = m.x + b.ox
+            let z = m.z + b.oz
+            if !b.innen(x, z, 1.0) { continue }
+            let h = m.y - b.hoehe(x, z)
+            let F2 = abs((p[1].x - p[0].x) * (p[2].z - p[0].z) - (p[2].x - p[0].x) * (p[1].z - p[0].z))
+            if h > -0.1 && h < 0.4 && F2 > 0.02 { for u in 0u64..9 { for v in 0u64..9 - u {
+                let r = p[0].plusmal(p[1].minus(p[0]), u.to_f64() / 8.0).plusmal(p[2].minus(p[0]), v.to_f64() / 8.0)
+                let X = std.f64.round((r.x + b.ox - b.x0) * 4.0)
+                let Y = std.f64.round((r.z + b.oz - b.z0) * 4.0)
+                if X >= 0.0 && Y >= 0.0 && X < b.nx.to_f64() && Y < b.nz.to_f64() { b.kahl[Y.to_u64() * b.nx + X.to_u64()] = 1 } } } }
+            if h < 0.02 || h > 1.3 { continue }
+            b.tupf(x, z, 0.3 + h * 0.35, min(1.2, (F2 / 2.0 + 0.004) * 3.0) * (1.0 - h / 1.4))
+        }
+    }
+    for i in 0..b.baum.len() / 6 { let o = i * 6
+        if b.baum[o + 4] > 14.0 { b.tupf(b.baum[o], b.baum[o + 2], b.baum[o + 3] * 0.55 * b.baum[o + 5] + 0.15, 0.8) } else { b.tupf(b.baum[o], b.baum[o + 2], 0.9, 0.7) } }
+    b.dunkel()
+}
+
+// ---------- Zeichnen
+/// Gelaende; die Texturplaetze 10 bis 12 sind schon belegt
+pub fn Bad.gelaende(b: Bad, C: V3, k: Kegel) needs { G } {
+    if !b.da || !k.sieht(b.ox - C.x, 1.0 - C.y, b.oz - C.z, 46.0) { return }
+    G.nutze(b.p.land)
+    G.tex_an(7, TEX2, b.artt)
+    G.tex_an(8, TEX2, b.aot)
+    G.f3(b.p.l_land[0], b.ox - C.x, -C.y, b.oz - C.z)
+    G.f4(b.p.l_land[1], b.x0, b.z0, b.x1, b.z1)
+    G.vao_an(b.g_vao)
+    G.elemente(DREI, b.g_n, U16, 0)
+}
+/// Einbauten und Mauersteine; spiegel: am Handy nur die grobe Fassung
+pub fn Bad.zeichne(b: Bad, C: V3, k: Kegel, mobil: bool, spiegel: bool) needs { G } {
+    if !b.da || hypot(C.x - b.ox, C.z - b.oz) > (if mobil { 1500.0 } else { 2600.0 }) || !k.sieht(b.ox - C.x, 1.0 - C.y, b.oz - C.z, 46.0) { return }
+    let o = v3(b.ox - C.x, -C.y, b.oz - C.z)
+    G.nutze(b.p.fest)
+    G.f3(b.p.l_fest[0], o.x, o.y, o.z)
+    for t in b.teile { G.i1(b.p.l_fest[1], t.stoff.to_i32())
+        G.vao_an(t.vao)
+        G.elemente(DREI, t.n, U16, 0) }
+    G.nutze(b.p.stein)
+    G.f3(b.p.l_stein[0], o.x, o.y, o.z)
+    G.i1(b.p.l_stein[1], b.stoff_stein.to_i32())
+    for s in b.steine {
+        let q = o.plus(s.m)
+        let e = hypot3(q.x, abs(C.y) - s.m.y, q.z) - s.r
+        if e > (if mobil { 500.0 } else { 1100.0 }) || !k.sieht(q.x, q.y, q.z, s.r) { continue }
+        let nah = e < (if mobil { 7.0 } else { 45.0 }) && !(mobil && spiegel)
+        G.vao_an(if nah { s.fein } else { s.grob })
+        G.elemente_n0(DREI, if nah { b.ef } else { b.eg }, s.n) }
+}
+/// Tiefe allein fuer die Schattenkarte um c
+pub fn Bad.schatten(b: Bad, c: V3) needs { G } {
+    if !b.da || hypot(c.x - b.ox, c.z - b.oz) > 260.0 { return }
+    G.nutze(b.p.s_fest)
+    G.f3(b.p.l_sfest, b.ox - c.x, -c.y, b.oz - c.z)
+    for t in b.teile { G.vao_an(t.vao)
+        G.elemente(DREI, t.n, U16, 0) }
+    G.nutze(b.p.s_stein)
+    G.f3(b.p.l_sstein, b.ox - c.x, -c.y, b.oz - c.z)
+    for s in b.steine { G.vao_an(s.grob)
+        G.elemente_n0(DREI, b.eg, s.n) }
+}
+/// Kronen und Straeucher fuer die Kamera beim Gehen: x, y, z, Radius, halbe Hoehe
+pub fn Spiel.laub_liste(mut s: Spiel) {
+    for i in 0..s.welt.bad.baum.len() / 6 { let o = i * 6
+        let h = s.welt.bad.baum[o + 3]
+        let br = s.welt.bad.baum[o + 5]
+        let y = s.welt.bad.baum[o + 1]
+        let w: [f64; 5] = [s.welt.bad.baum[o], y + h * (if h < 4.0 { 0.48 } else { 0.60 }), s.welt.bad.baum[o + 2], h * (if h < 4.0 { 0.62 } else { 0.42 }) * br, h * (if h < 4.0 { 0.56 } else { 0.46 })]
+        for q in w { s.busch.push(q) } }
+}

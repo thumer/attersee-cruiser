@@ -422,6 +422,9 @@ pub fn e_test(h: u64, was: [u8], a: f64, b: f64, c: f64, d: f64, e: f64, f: f64,
     else if t == "boden" { if s.welt.fh.len() > 0 { r = 1.0
         for q in [(a, b), (c, d), (e, f)] { let (k, h) = q
             s.welt.fh[k.to_u64()] = h.to_i16() } } }
+    else if t == "bad" { s.flotte.sw.bad[a.to_u64() % 16] = [b, c] }
+    else if t == "schwan" { let v = s.flotte.sw.d[a.to_u64()]
+        r = if b == 0.0 { v.x } else if b == 1.0 { v.z } else { v.th } }
     else if t == "busch" { for q in [a, b, c, d, e] { s.busch.push(q) } }
     else if t == "kx" { r = s.kam.ort.x }
     else if t == "ky" { r = s.kam.ort.y }

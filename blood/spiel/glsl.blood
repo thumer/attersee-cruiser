@@ -55,7 +55,11 @@ vec3 beule(vec3 N, vec3 P, float h){ vec3 a = dFdx(P), b = dFdy(P), r1 = cross(b
 "#
 const G_LICHT: str = r#"
 uniform sampler2DShadow uSchatten, uS2;
-float schattenS2(vec3 R){ if (uS2an < .5) return 1.; vec3 q = (uS2M*vec4(R, 1.)).xyz; float r = min(min(q.x, q.y), min(1.-q.x, 1.-q.y)); if (r <= 0. || q.z >= 1.) return 1.; float a = 0.; for (int i = 0; i < 4; i++) a += texture(uS2, vec3(q.xy+vec2(float(i%2)-.5, float(i/2)-.5)*.0009, q.z-.0010)); return mix(1., a*.25, smoothstep(0., .08, r)); }
+#ifndef S2B
+#define S2B .0010
+#define S2P .0009
+#endif
+float schattenS2(vec3 R){ if (uS2an < .5) return 1.; vec3 q = (uS2M*vec4(R, 1.)).xyz; float r = min(min(q.x, q.y), min(1.-q.x, 1.-q.y)); if (r <= 0. || q.z >= 1.) return 1.; float a = 0.; for (int i = 0; i < 4; i++) a += texture(uS2, vec3(q.xy+vec2(float(i%2)-.5, float(i/2)-.5)*S2P, q.z-S2B)); return mix(1., a*.25, smoothstep(0., .08, r)); }
 float schattenNah(vec3 R, float bias){ if (uNahan < .5) return 1.; vec3 q = (uSchattenM*vec4(R, 1.)).xyz; if (min(min(q.x, q.y), min(1.-q.x, 1.-q.y)) < .01 || q.z >= 1.) return 1.; float a = 0., e = kBild.y; for (int i = 0; i < 4; i++) a += texture(uSchatten, vec3(q.xy+vec2(float(i%2)*2.-1., float(i/2)*2.-1.)*e*.85, q.z-bias)); return a*.25; }
 float schattenR(vec3 R){ return schattenNah(R, .0015)*schattenS2(R); }
 float schatten(vec3 P){ return schattenR(P-uC); }
@@ -66,10 +70,10 @@ out vec2 vUv; void main(){ vec2 p = vec2(gl_VertexID == 1 ? 3. : -1., gl_VertexI
 "#
 
 /// Feste Texturplaetze fuer alle Programme
-const PLAETZE: [(str, u32); 34] = [("uWolken", 0), ("uRausch", 1), ("uOber", 2), ("uSchatten", 3), ("uS2", 4), ("uEnv", 5), ("uIrr", 6), ("uInst", 7),
+const PLAETZE: [(str, u32); 37] = [("uWolken", 0), ("uRausch", 1), ("uOber", 2), ("uSchatten", 3), ("uS2", 4), ("uEnv", 5), ("uIrr", 6), ("uInst", 7),
     ("uBildA", 8), ("uBildB", 9), ("uOrtho", 10), ("uUfer", 11), ("uUferId", 12), ("uFeinT", 13), ("uBaum", 10), ("uBaumN", 11),
     ("uSzene", 2), ("uTiefe", 3), ("uSpiegel", 4), ("uSpT", 5), ("uWelle", 6), ("uSchaum", 7), ("uK1", 8), ("uK2", 9), ("uGischtT", 10),
-    ("uRa", 11), ("Z", 0), ("T", 0), ("F", 0), ("B", 1), ("uQuelle", 0), ("A", 2), ("uKnochen", 12), ("uFest", 14)]
+    ("uRa", 11), ("Z", 0), ("T", 0), ("F", 0), ("B", 1), ("uQuelle", 0), ("A", 2), ("uKnochen", 12), ("uFest", 14), ("uArt", 7), ("uPlAO", 8), ("uKn", 7)]
 
 pub fn programm(vs: str, fs: str) -> u32 needs { G } {
     let p = G.prog(vs, fs)

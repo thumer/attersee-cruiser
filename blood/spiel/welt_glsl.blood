@@ -11,6 +11,15 @@ const G_UFER: str = r#"
 uniform sampler2D uUfer, uUferId;
 vec4 uferbild(vec2 p){ float n = UFERN; vec2 q = (p+vec2(13000., 14000.))/256., k = floor(q); vec4 id = texelFetch(uUferId, ivec2(mod(k+.5, n)), 0); vec4 c = texture2D(uUfer, q/n); if (id.w < .5 || abs(id.x-k.x) > .5 || abs(id.y-k.y) > .5) return vec4(0.); return vec4(c.rgb, 1.); }
 "#
+/// genaues Gelaende des Badeplatzes (PLATZ): Bodenfarben je Art, w: 0 Kies, 1 Gras, 2 Erde
+const G_PL: str = r#"
+uniform vec4 uPl;
+"#
+const G_PLATZ: str = r#"
+uniform sampler2D uArt, uPlAO; const vec4 PAL[10] = vec4[10](vec4(0.), vec4(.098, .150, .034, 1.), vec4(.36, .335, .275, 0.), vec4(.315, .30, .265, 0.), vec4(.098, .076, .048, 2.), vec4(.27, .262, .245, 0.), vec4(.125, .075, .040, 2.), vec4(.110, .150, .038, 1.), vec4(.33, .32, .29, 0.), vec4(.33, .315, .255, 0.));
+/* Farbe, dazu Anteil Gras, Erde und Deckung */
+vec3 platzart(vec2 X, vec2 r, out vec3 g){ vec2 q = (X-uPl.xy)*4.+(r-.5)*1.6, i = floor(q), f = q-i; f = smoothstep(.15, .85, f); vec3 c = vec3(0.); g = vec3(0.); for (int k = 0; k < 4; k++) { vec2 e = vec2(float(k&1), float(k>>1)); float w = (e.x > .5 ? f.x : 1.-f.x)*(e.y > .5 ? f.y : 1.-f.y); int a = int(texelFetch(uArt, ivec2(clamp(i+e, vec2(0.), (uPl.zw-uPl.xy)*4.)), 0).r*255.+.5); if (a == 0 || a > 9) continue; vec4 p = PAL[a]; c += p.rgb*w; g += vec3(step(.5, p.w)*step(p.w, 1.5), step(1.5, p.w), 1.)*w; } if (g.z > .001) { c /= g.z; g.xy /= g.z; } vec2 d = min(X-uPl.xy, uPl.zw-X); g.z *= smoothstep(.5, 6., min(d.x, d.y)+(r.x-.5)*5.)*smoothstep(.2, 2., min(d.x, d.y)); return c; }
+"#
 /// GROB: das grobe Gelaende blendet sich aus, wo feine Kacheln liegen
 const LAND_FS: str = r#"
 uniform sampler2D uOrtho, uRausch; in vec3 vR, vN;
@@ -21,16 +30,24 @@ void main(){ vec3 P = vP; if (uKlipp > .5 && P.y < -.05) discard;
 #ifdef GROB
   if (texelFetch(uFeinT, ivec2((P.xz+vec2(13000., 14000.))/256.), 0).r > .5) discard;
 #endif
+#ifndef PLATZ
+  if (P.x > uPl.x+.3 && P.z > uPl.y+.3 && P.x < uPl.z-.3 && P.z < uPl.w-.3) discard;
+#endif
   vec3 N = normalize(vN); vec2 q = vec2(P.x/26000.+.5, .5-P.z/28000.); vec4 ub = uferbild(P.xz); vec3 a = pow(mix(texture2D(uOrtho, q).rgb, ub.rgb, ub.a), vec3(1.18))*1.05; float D = length(vR); float nah = smoothstep(260., 20., D);
   if (P.y > -.02) { vec3 r = texture2D(uRausch, P.xz*.09).rga, r2 = texture2D(uRausch, P.xz*.0117).rga; float l = dot(a, vec3(.33)); float insel = smoothstep(75., 55., length(P.xz-vec2(-2680., -4858.))); a = mix(a, mix(vec3(.105, .150, .042), vec3(.150, .165, .062), r.z), insel*.75);
-    float gruen = max(insel, smoothstep(-.008, .032, a.g-max(a.r*.95, a.b))), wald = gruen*smoothstep(.085, .040, l), steil = smoothstep(.22, .48, 1.-N.y), fels = steil*(1.-gruen*.75), ab = smoothstep(420., 60., D);
+    float gruen = max(insel, smoothstep(-.008, .032, a.g-max(a.r*.95, a.b))), wald = gruen*smoothstep(.085, .040, l), steil = smoothstep(.22, .48, 1.-N.y), fels = steil*(1.-gruen*.75), ab = smoothstep(420., 60., D), pd = 0., pao = 1.;
+#ifdef PLATZ
+    { vec3 g; vec3 r3 = texture2D(uRausch, P.xz*.31).rga; vec3 c = platzart(P.xz, r3.xy, g); pd = g.z; c *= mix(.72+.56*r.z, .80+.40*r3.z, g.x); a = mix(a, c, pd); gruen = mix(gruen, min(1., g.x+g.y), pd); wald = mix(wald, g.y/max(.001, g.x+g.y), pd); { float st = smoothstep(.35, .58, 1.-N.y); fels = mix(fels, st*.9, pd); a = mix(a, mix(vec3(.13, .11, .082), vec3(.075, .08, .05), r2.z), st*pd*.8); } pao = mix(1., texture2D(uPlAO, ((P.xz-uPl.xy)*4.+.5)/vec2(textureSize(uPlAO, 0))).r, pd); a *= mix(.55, 1., pao); }
+#endif
     a = mix(a, a*vec3(.86, 1.02, .74), gruen*(1.-wald)*.6); a = mix(a, vec3(.044, .072, .027)*(.7+l*7.), wald*smoothstep(120., 700., D)*.72); a *= mix(1., .80+.40*r2.z, gruen*.55);
-    float ba = smoothstep(9., 5., length(P.xz-vec2(-2811., 3371.))); a = mix(a, vec3(.11, .165, .035), ba*.7); gruen = max(gruen, ba);
     if (ab > .0) { vec2 q = P.xz; vec3 g0 = ober(q*.47, 0.), g1 = ober(q.yx*.143+.37, 11.), wa = ober(q*.40, 1.), ki = ober(q*.55, 2.), fe = ober(vec2(dot(q, normalize(vec2(-N.z, N.x)+vec2(1e-3, 2e-3))), P.y)*.13, 3.); float gg = mix(g0.x, g1.x, .45); vec3 wi = vec3(mix(gg, 1., .25), g0.y, g0.z*.5);
       vec3 d = mix(vec3(mix(ki.x, 1., .35), ki.y*.4, 0.), mix(wi, wa, wald), gruen); d = mix(d, fe, fels); a = faerbe(a, d, ab*(.55+.35*nah)); a = mix(a, a*vec3(.80, 1.10, .60), smoothstep(.45, .7, r.x*.6+g1.y*.5)*gruen*(1.-wald)*ab*.45); float bh = mix(mix(.008, mix(.035, .05, wald), gruen), .45, fels); if (nah > .02) N = beule(N, vR, d.y*bh*nah); }
     { vec3 b = texture2D(uRausch, P.xz*.021).rga+texture2D(uRausch, P.zx*.0073).rga; float w = wald*smoothstep(250., 900., D); N = normalize(N+vec3(b.x-1., 0., b.y-1.)*1.15*w); a *= mix(1., .62+.42*b.z, w); }
-    float strand = mix(smoothstep(1.1, .25, P.y), smoothstep(.42, .10, P.y+r.z*.25)*.8, ub.a); vec3 kt = ober(P.xz*.33, 2.); vec3 kies = faerbe(vec3(.36, .345, .30)*(.7+.5*r.z), kt, .8); a = mix(a, kies, strand*smoothstep(1200., 300., D)*.85); a *= mix(.42, 1., smoothstep(-.02, .16, P.y)*.6+.4); gl_FragColor = vec4(dunstR(beleuchte(a, N, 1., vR), vR), 1.); return; }
+    float strand = mix(smoothstep(1.1, .25, P.y), smoothstep(.42, .10, P.y+r.z*.25)*.8, ub.a)*(1.-pd); vec3 kt = ober(P.xz*.33, 2.); vec3 kies = faerbe(vec3(.36, .345, .30)*(.7+.5*r.z), kt, .8); a = mix(a, kies, strand*smoothstep(1200., 300., D)*.85); a *= mix(.42, 1., smoothstep(-.02, .16, P.y)*.6+.4); gl_FragColor = vec4(dunstR(beleuchte(a, N, pao, vR), vR), 1.); return; }
   float t = -P.y; float n1 = texture2D(uRausch, P.xz*.011).a, n2 = texture2D(uRausch, P.zx*.063).a, n3 = texture2D(uRausch, P.xz*.9).a; float n4 = texture2D(uRausch, P.xz*2.3).a; vec3 sand = mix(vec3(.40, .37, .29), vec3(.27, .26, .18), n2)*(.45+.45*n3+.45*n4); sand = mix(sand, vec3(.46, .45, .38), smoothstep(1.8, 5., t)*.6); vec3 alg = vec3(.070, .115, .035)*(.6+.8*n3); float bew = smoothstep(.52, .72, n1*.7+n2*.45)*smoothstep(.6, 2.2, t); a = mix(sand, alg, bew*.85); a *= mix(1., .55, smoothstep(5., 18., t));
+#ifdef PLATZ
+  a *= mix(1., .28, smoothstep(.25, .6, 1.-N.y)*smoothstep(1.4, .7, t));
+#endif
   vec2 kd = (texture2D(uRausch, P.xz*.045+uT*.004).xy-.5)*.55+(texture2D(uRausch, P.xz*.16-uT*.007).yx-.5)*.16; vec2 k = P.xz*.34+kd; float kb = clamp(1.2+t*.55, 0., 4.); float c1 = textureLod(uRausch, k+vec2(uT*.021, uT*.013), kb).b, c2 = textureLod(uRausch, k.yx*1.37+vec2(-uT*.017, uT*.022), kb).b, c3 = textureLod(uRausch, k*.52+vec2(uT*.009, -uT*.015), kb).b; float ka = c1*c2*5.5+(c1+c2)*.42+c3*.55; ka = mix(ka, .75, smoothstep(.0, .22, max(fwidth(k.x), fwidth(k.y))*2.)); vec3 ab = vec3(.42, .070, .058); vec3 li = exp(-ab*t*1.25); vec3 c = a*li*(uSonnenfarbe*max(uSonne.y, 0.)*mix(.12, 1., schattenR(vR))*(.24+.17*mix(.75, ka, exp(-t*.13)*nah))+uHorizont*.55+uZenit*.45)*.9; if (uUnter > .5) c = mix(c, uHorizont*vec3(.01, .11, .13), 1.-exp(-D*.11)); gl_FragColor = vec4(c, 1.); }
 "#
 /// Tiefe allein, fuer Schattenkarten
@@ -61,7 +78,7 @@ void main(){ vec3 I = aI.xyz+uO; float h = aI.w*1.02, s = fract(sin(dot(aI.xz+uZ
 #else
   vec2 r = normalize(-I.xz+.001);
 #endif
-  vec3 re = vec3(r.y, 0., -r.x); reihe = mod(aA, 16.); farbe = floor(aA/16.); float sx = BR[int(reihe+.5)]*(reihe < 7. ? .86 : reihe < 10. ? 1.12 : 1.); sx *= .86+.26*fract(s*13.7);
+  vec3 re = vec3(r.y, 0., -r.x); float eig = fract(aA); reihe = mod(floor(aA), 16.); farbe = floor(aA/16.); float sx = BR[int(reihe+.5)]*(reihe < 7. ? .86 : reihe < 10. ? 1.12 : 1.); sx *= eig > .001 ? eig*2. : .86+.26*fract(s*13.7);
 #ifdef WEIT
   sx *= 1.+.40*smoothstep(1500., 2600., length(I.xz))*step(aA, 9.5);
 #endif
@@ -79,7 +96,7 @@ const BAUM_S_FS: str = r#"
 void main(){ if (texture2D(uBaum, uvA(k0)).a < .38) discard; }
 "#
 const GRAS_VS: str = r#"
-layout(location = 0) in vec3 aP; layout(location = 1) in vec4 aI; uniform sampler2D uOrtho; uniform float uR; out vec3 vR, vA; out float vH; void main(){ float s = fract(aI.x*3.71+aI.z*7.13), a = s*6.28; vec3 o = pow(textureLod(uOrtho, vec2(aI.x/26000.+.5, .5-aI.z/28000.), 0.).rgb, vec3(1.18))*1.05; float w = aI.w*smoothstep(uR, uR*.7, length(aI.xz-uC.xz))*max(smoothstep(-.012, .022, o.g-max(o.r*.95, o.b)), max(step(length(aI.xz-vec2(-2811., 3371.)), 8.), step(length(aI.xz-vec2(-2680., -4858.)), 60.))); vec3 p = aP; p.xz = mat2(cos(a), -sin(a), sin(a), cos(a))*p.xz; float h = w*(.035+.05*s); p.x += sin(uT*1.7+aI.x*.8+aI.z*.5)*.12*p.y; vR = aI.xyz-uC+vec3(p.x*(.5+w*.9), p.y*h*1.6, p.z*(.5+w*.9)); vH = p.y; vA = mix(o*vec3(.85, 1.10, .60), vec3(.10, .17, .035), .35)*(.75+.6*s); gl_Position = w > .02 ? REL(vR) : vec4(2., 2., 2., 1.); }
+layout(location = 0) in vec3 aP; layout(location = 1) in vec4 aI; uniform sampler2D uOrtho; uniform float uR; uniform vec4 uPl; out vec3 vR, vA; out float vH; void main(){ float s = fract(aI.x*3.71+aI.z*7.13), a = s*6.28; vec3 o = pow(textureLod(uOrtho, vec2(aI.x/26000.+.5, .5-aI.z/28000.), 0.).rgb, vec3(1.18))*1.05; float w = aI.w*smoothstep(uR, uR*.7, length(aI.xz-uC.xz))*max(smoothstep(-.012, .022, o.g-max(o.r*.95, o.b)), max((aI.x > uPl.x && aI.z > uPl.y && aI.x < uPl.z && aI.z < uPl.w ? 1. : 0.), step(length(aI.xz-vec2(-2680., -4858.)), 60.))); vec3 p = aP; p.xz = mat2(cos(a), -sin(a), sin(a), cos(a))*p.xz; float h = w*(.035+.05*s); p.x += sin(uT*1.7+aI.x*.8+aI.z*.5)*.12*p.y; vR = aI.xyz-uC+vec3(p.x*(.5+w*.9), p.y*h*1.6, p.z*(.5+w*.9)); vH = p.y; vA = mix(o*vec3(.85, 1.10, .60), vec3(.10, .17, .035), .35)*(.75+.6*s); gl_Position = w > .02 ? REL(vR) : vec4(2., 2., 2., 1.); }
 "#
 const GRAS_FS: str = r#"
 in vec3 vR, vA; in float vH; void main(){ vec3 v = normalize(vR); vec3 c = beleuchte(vA*mix(.42, 1.35, vH), normalize(vec3(0., 1., 0.)-uSonne*.2), mix(.5, 1., vH), vR)+vA*uSonnenfarbe*.10*vH*pow(max(dot(v, uSonne), 0.), 2.); gl_FragColor = vec4(c, 1.); }

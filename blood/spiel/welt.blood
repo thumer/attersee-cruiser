@@ -23,8 +23,8 @@ pub struct Platz { n: str, k: str, x: f64, z: f64 }
 struct Gitter { g: f64, w: u64, h: u64, ab: Vec<u32>, liste: Vec<u32> }
 
 struct WeltP { grob: u32 = 0, fein: u32 = 0, haus: u32 = 0, baum: u32 = 0, gras: u32 = 0, stein: u32 = 0, schilf: u32 = 0, s_haus: u32 = 0, s_baum: u32 = 0,
-    l_grob: i32 = 0, l_fein: i32 = 0, l_haus: i32 = 0, l_baum: [i32; 2] = [0; 2], l_stein: [i32; 2] = [0; 2], l_schilf: [i32; 2] = [0; 2], l_shaus: i32 = 0, l_sbaum: [i32; 2] = [0; 2], l_gras: i32 = 0 }
-pub struct Welt { mobil: bool, hw: u64 = 0, hh: u64 = 0, res: f64 = 10.0, z: Vec<u16>, fein: Vec<Fein>, fh: Vec<i16>, fi: Vec<u16>, f_da: Vec<u64>, feint: u32 = 0,
+    l_grob: i32 = 0, l_fein: i32 = 0, l_haus: i32 = 0, l_baum: [i32; 2] = [0; 2], l_stein: [i32; 2] = [0; 2], l_schilf: [i32; 2] = [0; 2], l_shaus: i32 = 0, l_sbaum: [i32; 2] = [0; 2], l_gras: i32 = 0, l_pl: [i32; 3] = [0; 3] }
+pub struct Welt { mobil: bool, bad: Bad = Bad {}, hw: u64 = 0, hh: u64 = 0, res: f64 = 10.0, z: Vec<u16>, fein: Vec<Fein>, fh: Vec<i16>, fi: Vec<u16>, f_da: Vec<u64>, feint: u32 = 0,
     kacheln: Vec<Kachel>, raster: Vec<Raster>, gruppen: Vec<Gruppe>, wald: Vec<Zelle>, ufer: Vec<Zelle>, haeuser: Vec<Haus>, stege: Vec<Steg>, plaetze: Vec<Platz>, seen: Vec<Vec<f64>>,
     hg: Gitter, sg: Gitter, sl: Vec<f64>, lin: Vec<f64>, buesche: Vec<f64>, trees: Vec<u8>, arten: Vec<u8>, p: WeltP = WeltP {}, ortho: u32 = 0, ober: u32 = 0, baum: u32 = 0, baumn: u32 = 0,
     un: u64 = 8, up: u64 = 512, ufert: u32 = 0, uferid: u32 = 0, uid: Vec<f32>, soll: Vec<u32>, da: Vec<bool>, laedt: u64 = 0,
@@ -59,8 +59,9 @@ pub fn welt_neu(mobil: bool) -> Welt needs { G } {
     let ufern = if mobil { "#define UFERN 4.\n" } else { "#define UFERN 8.\n" }
     let grob: str = ufern.clone()
     grob.push("#define GROB\n")
-    w.p.grob = shader(grob, [LAND_VS], [G_ORT, G_DUNST, G_OBER, G_LICHT, G_UFER, LAND_FS])
-    w.p.fein = shader(ufern, [LAND_VS], [G_ORT, G_DUNST, G_OBER, G_LICHT, G_UFER, LAND_FS])
+    w.p.grob = shader(grob, [LAND_VS], [G_ORT, G_DUNST, G_OBER, G_LICHT, G_UFER, G_PL, LAND_FS])
+    w.p.fein = shader(ufern, [LAND_VS], [G_ORT, G_DUNST, G_OBER, G_LICHT, G_UFER, G_PL, LAND_FS])
+    w.bad = bad_neu(ufern)
     w.p.haus = shader("", [HAUS_VS], [G_ORT, G_HIMMEL, G_DUNST, G_OBER, G_LICHT, HAUS_FS])
     w.p.baum = shader(if mobil { "#define WEIT\n" } else { "" }, [BAUM_VS], [G_ORT, G_DUNST, G_LICHT, G_BAUMUV, BAUM_FS])
     w.p.gras = shader("", [GRAS_VS], [G_LICHT, GRAS_FS])
@@ -99,6 +100,8 @@ pub fn schattenkarte(n: u32) -> (u32, u32) needs { G } {
 }
 pub fn Welt.verdrahte(mut w: Welt) needs { G } {
     for p in [w.p.grob, w.p.fein, w.p.haus, w.p.baum, w.p.gras, w.p.stein, w.p.schilf, w.p.s_haus, w.p.s_baum] { verdrahte(p) }
+    w.bad.verdrahte()
+    w.p.l_pl = [G.ort(w.p.grob, "uPl"), G.ort(w.p.fein, "uPl"), G.ort(w.p.gras, "uPl")]
     w.p.l_grob = G.ort(w.p.grob, "uO")
     w.p.l_fein = G.ort(w.p.fein, "uO")
     w.p.l_haus = G.ort(w.p.haus, "uO")

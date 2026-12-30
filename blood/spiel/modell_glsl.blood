@@ -5,9 +5,27 @@ namespace cruiser
 const G_STOFFE: str = r#"
 layout(std140) uniform Stoffe { vec4 st[1020]; };
 "#
-/// Varianten: FLOTTE (Instanzen), BOOT (ein Modell mit Beulen), HAUT (Skelett), BILDUV (Texturkoordinaten), TIEFE (nur Schatten)
+/// Varianten: FLOTTE (Instanzen), BOOT (ein Modell mit Beulen), HAUT (Skelett), BILDUV (Texturkoordinaten), TIEFE (nur Schatten),
+/// FARBIG (Eckpunktfarben, gepackt; Badeplatz) mit FEST (Einbauten), STEINE (Mauersteine in Instanzen), GAST und SCHWAN (Knochen als Doppelquaternionen aus uKn)
 const G_MODELL_VS: str = r#"
+#ifdef FARBIG
+layout(location = 0) in vec3 aP; layout(location = 1) in vec4 aN; layout(location = 2) in vec4 aC; uniform int uStoff; uniform vec3 uO; out vec3 vC;
+#else
 layout(location = 0) in vec3 aP; layout(location = 1) in ivec4 aN;
+#endif
+#ifdef STEINE
+layout(location = 3) in vec4 aR0; layout(location = 4) in vec4 aR1; layout(location = 5) in vec4 aR2;
+#endif
+#ifdef GAST
+layout(location = 3) in uvec4 aS; layout(location = 4) in uvec4 aK; layout(location = 5) in vec4 aG; uniform sampler2D uKn; flat out float vSt;
+bool haut(out vec3 P, out vec3 N){ int z = int(aS.z); vec4 e = texelFetch(uKn, ivec2(38, z), 0); if (e.y < .5) return false; vec4 r = vec4(0.), d = vec4(0.); for (int k = 0; k < 4; k++) { float g = aG[k]; if (g < .002) continue; int b = int(aK[k])*2; r += texelFetch(uKn, ivec2(b, z), 0)*g; d += texelFetch(uKn, ivec2(b+1, z), 0)*g; } float l = 1./length(r); r *= l; d *= l;
+  vec3 n = normalize(aN.xyz), p = aP/8000.+n*float(aS.y)/255.*e.x; P = p+2.*cross(r.xyz, cross(r.xyz, p)+r.w*p)+2.*(r.w*d.xyz-d.w*r.xyz+cross(r.xyz, d.xyz)); N = n+2.*cross(r.xyz, cross(r.xyz, n)+r.w*n); return true; }
+#endif
+#ifdef SCHWAN
+layout(location = 3) in uvec2 aJ; layout(location = 4) in vec2 aW; layout(location = 5) in uint aS; uniform sampler2D uKn; uniform vec2 uZ; flat out float vSt;
+void haut(out vec3 P, out vec3 N){ int z = int(uZ.x+.5)+gl_InstanceID*int(uZ.y+.5); float g_ = texelFetch(uKn, ivec2(36, z), 0).x; vec4 r = vec4(0.), d = vec4(0.), r0 = vec4(0.); for (int k = 0; k < 2; k++) { float g = aW[k]; if (g < .002) continue; int b = int(aJ[k])*2; vec4 q = texelFetch(uKn, ivec2(b, z), 0); if (k == 0) r0 = q; else if (dot(q, r0) < 0.) g = -g; r += q*g; d += texelFetch(uKn, ivec2(b+1, z), 0)*g; } float l = 1./length(r); r *= l; d *= l;
+  vec3 p = aP/8000.*g_, n = normalize(aN.xyz); P = p+2.*cross(r.xyz, cross(r.xyz, p)+r.w*p)+2.*(r.w*d.xyz-d.w*r.xyz+cross(r.xyz, d.xyz)); N = n+2.*cross(r.xyz, cross(r.xyz, n)+r.w*n); }
+#endif
 flat out vec4 m0, m1, m2, m3; out vec3 vR, vN, vO, vON;
 #ifdef BILDUV
 layout(location = 4) in vec2 aU; out vec2 vU;
@@ -27,7 +45,27 @@ uniform mat4 uKnoten, uBoot; uniform int uAnz; uniform vec4 uD[14], uDr[14]; out
 uniform mat4 uBoot;
 #endif
 void main(){
-  int m = aN.w*4; m0 = st[m]; m1 = st[m+1]; m2 = st[m+2]; m3 = st[m+3]; int fl = int(m2.y+.5); vec3 p = aP, n = vec3(aN.xyz)/32767.; vO = p; vON = n;
+#ifdef FARBIG
+  int m = uStoff*4; vec3 p = aP, n = aN.xyz;
+#else
+  int m = aN.w*4; vec3 p = aP, n = vec3(aN.xyz)/32767.;
+#endif
+#ifdef FEST
+  p *= .001;
+#endif
+  m0 = st[m]; m1 = st[m+1]; m2 = st[m+2]; m3 = st[m+3]; int fl = int(m2.y+.5); vO = p; vON = n;
+#ifdef FEST
+  vC = aC.rgb*aC.rgb; vR = p+uO; vN = n;
+#endif
+#ifdef STEINE
+  { vec4 q = vec4(p, 1.); vC = aC.rgb; vR = vec3(dot(aR0, q), dot(aR1, q), dot(aR2, q))+uO; vec3 e = n/(aR0.xyz*aR0.xyz+aR1.xyz*aR1.xyz+aR2.xyz*aR2.xyz); vN = vec3(dot(aR0.xyz, e), dot(aR1.xyz, e), dot(aR2.xyz, e)); }
+#endif
+#ifdef GAST
+  { vec3 P, N; vSt = float(aS.x); if (!haut(P, N)) { gl_Position = vec4(2., 2., 2., 1.); return; } vR = P+uO; vN = N; vO = aP/8000.+float(aS.z)*3.1; vC = aC.rgb*(aS.x == 2u ? vec3(.285, .262, .245) : aS.x == 12u ? vec3(.25) : vec3(1.)); }
+#endif
+#ifdef SCHWAN
+  { vec3 P, N; haut(P, N); vSt = float(aS); vR = P+uO; vN = N; vO = aP/8000.; vC = aC.rgb*aC.rgb; }
+#endif
 #ifdef BILDUV
   vU = aU;
 #endif
@@ -79,12 +117,33 @@ float falten(vec3 p){ vec2 q = vec2(p.x+p.z*.7, p.y); float a = texture2D(uRausc
 #ifdef FLOTTE
 in vec3 vDe;
 #endif
+#ifdef FARBIG
+in vec3 vC;
+#endif
+#ifdef GAST
+flat in float vSt; const float RAU[13] = float[13](.50, .88, .55, .10, .60, .30, .40, .12, .9, .45, .92, .85, .08);
+#endif
+#ifdef SCHWAN
+flat in float vSt;
+#endif
 #ifdef BOOT
 in vec4 vBeu; uniform float uRuss; float bh(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); vec4 h = fract(sin(vec4(dot(i, vec2(127.1, 311.7)), dot(i+vec2(1., 0.), vec2(127.1, 311.7)), dot(i+vec2(0., 1.), vec2(127.1, 311.7)), dot(i+1., vec2(127.1, 311.7))))*43758.5453); return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y); }
 #endif
 void main(){
-  vec3 P = vR+uC; if (uKlipp > .5 && P.y < -.03) discard; int fl = int(m2.y+.5); float D = length(vR); vec3 V = -vR/D, N = normalize(vN), Ng = N; if (!gl_FrontFacing && (fl & 16) == 0) { N = -N; Ng = N; }
+  vec3 P = vR+uC; if (uKlipp > .5 && P.y < -.03) discard; int fl = int(m2.y+.5); float D = length(vR); vec3 V = -vR/D, N = normalize(vN), Ng = N;
+#ifndef SCHWAN
+  if (!gl_FrontFacing && (fl & 16) == 0) { N = -N; Ng = N; }
+#endif
   vec3 a = m0.rgb; float rau = m0.w, metall = m1.x, spez = m2.x, alpha = m3.w; vec3 leucht = a*m2.w; vec3 rechts = vec3(uV[0][0], uV[1][0], uV[2][0]), oben = vec3(uV[0][1], uV[1][1], uV[2][1]);
+#ifdef FARBIG
+  a *= vC;
+#endif
+#ifdef GAST
+  int st_ = int(vSt+.5); if (st_ == 0) a *= mix(vec3(.86, .84, .82), vec3(.98, 1.06, 1.06), texture2D(uRausch, vO.xy*2.3+vO.z).a); if (st_ == 1) a *= .90+.20*texture2D(uRausch, vO.xy*9.+vO.z*7.).a; rau = RAU[st_]; if (st_ == 5) metall = .9; if (st_ == 8) leucht = vC*(1.2+.5*sin(uT*2.3+vO.x*40.));
+#endif
+#ifdef SCHWAN
+  float fl_ = texture2D(uRausch, vO.xz*vec2(7., 41.)+vO.y*vec2(9., 23.)).a; if (vSt > 10.) a *= vC.g > .36 ? .74+.24*fl_ : .84+.40*fl_; rau = vSt > 10. ? .85 : vSt < 3.5 ? .08 : .38;
+#endif
 #ifdef BILDUV
   if ((fl & 2048) != 0) { vec4 t = (fl & 32768) != 0 ? texture2D(uBildB, vU) : texture2D(uBildA, vU); a *= t.rgb; alpha *= t.a; if ((fl & 65536) != 0) { if (t.a < .4) discard; alpha = 1.; } }
 #endif
@@ -108,7 +167,7 @@ void main(){
 #ifdef BOOT
   if (vBeu.x > .02 || uRuss > .01) { vec3 b_ = vBeu.yzw; float n1 = bh(vec2(b_.x*3.+b_.z*5., b_.y*55.)), n2 = bh(b_.xy*9.+b_.z*7.), k_ = smoothstep(.95-vBeu.x*.62, 1.05-vBeu.x*.62, n1*.72+n2*.36); a = mix(a, mix(vec3(.30, .30, .29), vec3(.09, .085, .08), n2), k_*min(1., vBeu.x*1.6)); a *= 1.-uRuss*.88*smoothstep(.15, .75, n2*.6+bh(b_.xz*2.3)*.5+uRuss*.4); }
 #endif
-#ifdef FLOTTE
+#if defined(FLOTTE) || defined(FARBIG)
   if (m3.y > 0.) { vec3 oN = normalize(vON), oQ = abs(oN.y) > .97 ? vec3(1., 0., 0.) : normalize(vec3(oN.z, 0., -oN.x)), oV = cross(oN, oQ); vec3 oT = ober(vec2(dot(vO, oQ), -dot(vO, oV))*m3.y, m3.x); a = faerbe(a, oT, .95)*(.80+.36*texture2D(uRausch, vO.xz*.19+vO.y*.23).a);
     if ((fl & 128) != 0) a = mix(a, vec3(.10, .115, .06), smoothstep(.56, .82, texture2D(uRausch, vO.xz*.13+3.).a)*((fl & 131072) != 0 ? .75 : .35)); if ((fl & 256) != 0) { a *= mix(.42, 1., smoothstep(.03, .22, P.y)); a = mix(a, a*vec3(.55, .62, .35), smoothstep(.5, .75, texture2D(uRausch, vO.xz*.31+vO.y*.5).a)*.6); }
     if (D < 90.) N = beule(N, vR, oT.y*m3.z*(1.-D/90.)); }
@@ -116,6 +175,8 @@ void main(){
   else if ((fl & 64) != 0) { vec2 q = vec2(vO.x+vO.z*.8, vO.y+(vO.x-vO.z)*.3); a *= .62+.45*texture2D(uRausch, q*1.1).a+.25*texture2D(uRausch, q*4.7).a; a *= mix(.5, 1., smoothstep(.02, .16, P.y)); }
   else a *= .93+.10*texture2D(uRausch, vO.xz*.7+vO.y).a;
   if ((fl & 512) != 0) leucht *= .15+1.6*step(.5, fract(uT*1.7+step(0., vO.z)*.5))*step(.35, fract(uT*8.5));
+#endif
+#ifdef FLOTTE
   if (vDe.x+vDe.y > .02) { float n1 = texture2D(uRausch, vec2(vO.x*.5+vO.z*.7, vO.y*6.)).a, n2 = texture2D(uRausch, vO.xz*.9+vO.y).a; a = mix(a, vec3(.22, .21, .20)*(.5+n2), smoothstep(.80-vDe.x*.6, .95-vDe.x*.6, n1*.7+n2*.35)*min(1., vDe.x*2.)); a *= 1.-vDe.y*.93*smoothstep(.0, .55, n2*.8+vDe.y*.5); leucht *= 1.-vDe.y; }
 #endif
   vec3 dn = max(abs(dFdx(Ng)), abs(dFdy(Ng))); float geo = max(max(dn.x, dn.y), dn.z), r = min(max(rau, .0525)+geo, 1.), al = r*r; float nv = clamp(dot(N, V), 1e-3, 1.);
@@ -128,6 +189,12 @@ void main(){
   if (m1.y > 0.) { float cr = min(max(m1.z, .0525)+geo, 1.), ca = cr*cr, nvc = clamp(dot(Ng, V), 1e-3, 1.), nlc = clamp(dot(Ng, L), 0., 1.), nhc = clamp(dot(Ng, Hv), 0., 1.); vec2 cab = dfg(cr, nvc); vec3 Fc = F_s(vec3(.04), 1., nvc); vec3 cs = E*nlc*F_s(vec3(.04), 1., vh)*V_ggx(ca, nlc, nvc)*D_ggx(ca, nhc)+umgebung(reflect(-V, Ng), cr)*ui*(.04*cab.x+cab.y); c = c*(1.-m1.y*Fc)+cs*m1.y; }
 #ifdef HAUT
   if ((fl & 8) != 0) { float n0 = dot(N, uSonne), rand = smoothstep(-.35, .05, n0)*smoothstep(.40, .0, n0); c += a*vec3(.55, .13, .06)*uSonnenfarbe*rand*.07; }
+#endif
+#ifdef GAST
+  if (st_ == 0) { float n0 = dot(N, uSonne); c += a*vec3(.13, .035, .014)*uSonnenfarbe*smoothstep(-.40, .12, n0)*(1.-smoothstep(.12, .60, n0))*mix(.35, 1., schattenS2(vR)); }
+#endif
+#ifdef SCHWAN
+  if (vSt > 10.) { float n0 = dot(N, uSonne); c += a*vec3(.08, .075, .06)*uSonnenfarbe*smoothstep(-.6, .1, n0)*(1.-smoothstep(.1, .7, n0)); }
 #endif
   c += leucht; gl_FragColor = vec4(dunstR(c, vR), alpha);
 }

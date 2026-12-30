@@ -38,6 +38,7 @@ public sealed unsafe partial class Bildner
         var p = g.Ort; float yaw = g.Yaw; var kipp = Matrix4x4.Identity;
         if (g.Runde is { } b) { float w = zeit * 6.2831853f / b[2] + 1.3f; var (s, c) = MathF.SinCos(w); const float cx = -.4216f, cz = .9068f; float u = b[0] * c, v = b[1] * s, du = -b[0] * s, dv = b[1] * c; p += new Vector3(cx * u - cz * v, 0, cz * u + cx * v); yaw = MathF.Atan2(cx * du - cz * dv, cz * du + cx * dv); }
         if (g.Runde != null || g.Schwimmt) p = Wasserlage(k, ref g.Weg, p, yaw, g.Schwimmt, dt, out kipp);
+        if (g.Runde != null || g.Schwimmt || p.Y < -.5f) k.Test("bad", MathF.Round(g.Phase / 3.7f), Da(g) ? p.X : 1e9, p.Z); // die Schwaene schwimmen herum
         // Knochen zwischen zwei gespeicherten Bildern
         float t = (zeit + g.Phase) * g.Fps; t -= MathF.Floor(t / g.Bilder) * g.Bilder; int i0 = (int)t % g.Bilder, i1 = (i0 + 1) % g.Bilder; float f = t - MathF.Floor(t);
         for (int j = 0; j < KNOCHEN; j++)

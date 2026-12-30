@@ -13,7 +13,7 @@ pub struct Fuss { modus: u64 = 0, x: f64 = 0.0, z: f64 = 0.0, y: f64 = 0.0, th: 
 
 pub struct Spiel { mobil: bool, flags: u64 = 0, T: f64 = 0.0, da: [u8; 64] = [0; 64], offen: u64 = 0, geladen: u64 = 0, gesamt: u64 = 0, bereit: bool = false, ufer_bild: [u32; 4] = [0; 4], ufer_json: str = "", baeume: Vec<u8>, warte: u64 = 0,
     e: Einst = Einst {}, b: Boot = Boot {}, f: Fuss = Fuss {}, kam: Kamera = Kamera {},
-    himmel: Himmel, see: See, welt: Welt, eigen: Eigen, bild: Bild, st: Stoffe, sz: Szene, schaum: u32 = 0, wolken: u32 = 0, wetter_neu: bool = true, wetter_k: u64 = 0, test_kam: [f64; 7] = [0.0; 7],
+    busch: Vec<f64> = [], kam_w: f64 = 99.0, gaeste: Gaeste, schwaene: Schwaene, himmel: Himmel, see: See, welt: Welt, eigen: Eigen, bild: Bild, st: Stoffe, sz: Szene, schaum: u32 = 0, wolken: u32 = 0, wetter_neu: bool = true, wetter_k: u64 = 0, test_kam: [f64; 7] = [0.0; 7],
     flotte: Flotte, fx: Fx, corona: Corona, gang: Gang, gta: Gta, gast_raus: (Mensch, f64, f64), k: Sicht = Sicht {}, menu: Menu = Menu {}, hilfe: Hilfe = Hilfe {}, hand: Hand = Hand {}, tasten: [bool; 10] = [false; 10], wecker: Vec<Wecker>, orte: Vec<Startort>,
     uhr: f64 = 0.0, meld_bis: f64 = 0.0, rep_t: f64 = 0.0, anprall_t: f64 = -9.0, schlepp: bool = false, panel: bool = false, neu_da: bool = false, karte_b: u32 = 0, karte_c: u32 = 0, hud: f64 = 0.0, clip_t: f64 = 0.0, nass: f64 = 0.0, cw: f64 = 1.0, ch: f64 = 1.0 }
 
@@ -27,7 +27,7 @@ fn Spiel.fordere_bild(mut s: Spiel, url: str, nr: u32, kippen: u32) needs { W } 
 @export("e_start")
 pub fn e_start(merk: [u8], mobil_: u32, w: u32, h: u32, flags: u32, x: f64, z: f64, th: f64) -> u64 needs { G, W, Z, Ton } {
     let mobil = mobil_ == 1
-    let s = Spiel { mobil, flags: flags.to_u64(), baeume: [], himmel: himmel_neu(), see: see_neu(mobil), welt: welt_neu(mobil), eigen: eigen_neu(mobil), bild: bild_neu(mobil), st: stoffe_neu(), sz: szene_neu(),
+    let s = Spiel { mobil, flags: flags.to_u64(), baeume: [], himmel: himmel_neu(), see: see_neu(mobil), welt: welt_neu(mobil), eigen: eigen_neu(mobil), bild: bild_neu(mobil), st: stoffe_neu(), sz: szene_neu(), gaeste: gaeste_neu(), schwaene: schwaene_neu(),
         flotte: flotte_neu(mobil), fx: fx_neu(mobil), corona: corona_neu(), gang: gang_neu(modell_leer()), gta: gta_neu(), gast_raus: (Mensch {}, 0.0, 0.0), wecker: [], orte: [] }
     s.lies_einst(merk)
     s.himmel.verdrahte()
@@ -38,6 +38,8 @@ pub fn e_start(merk: [u8], mobil_: u32, w: u32, h: u32, flags: u32, x: f64, z: f
     s.flotte.verdrahte()
     s.fx.verdrahte()
     s.gta.verdrahte()
+    s.gaeste.verdrahte()
+    s.schwaene.verdrahte()
     s.bild.groesse(w, h)
     G.an(TTEST)
     G.tiefenfunk(0x0203)
@@ -58,6 +60,7 @@ pub fn e_start(merk: [u8], mobil_: u32, w: u32, h: u32, flags: u32, x: f64, z: f
     s.fordere_bild("data/baum_n$pc.webp", 11, 1)
     s.fordere("data/trees.bin", 12)
     s.fordere("data/trees_art.bin", 13)
+    s.fordere("data/platz.bin#z", 14)
     s.fordere(if mobil { "assets/boat_m.glb" } else { "assets/boat.glb" }, 20)
     s.fordere("assets/figur.glb", 21)
     s.fordere("assets/orte.glb", 22)
@@ -118,6 +121,11 @@ pub fn e_daten(h: u64, nr_: u32, d: [u8]) needs { G, W, Ton } {
         G.tex_mips(TEX2A, s.welt.ober) }
     else if nr == 12 { s.welt.trees = d.to_vec() }
     else if nr == 13 { s.welt.arten = d.to_vec() }
+    else if nr == 14 { s.welt.bad.roh = d.to_vec() }
+    else if nr == 26 { s.gaeste.lies(d, mut s.welt, mut s.st)
+        W.lade("data/schwaene.bin#z", 27) }
+    else if nr == 27 { s.schwaene.lies(d, mut s.st)
+        W.tu("leute", 0.0) }
     else if nr == 20 { s.eigen.lies_boot(d, mobil, mut s.st) }
     else if nr == 21 { s.eigen.lies_figur(d, mobil, mut s.st)
         s.offen += 2
@@ -157,6 +165,8 @@ fn Spiel.baue(mut s: Spiel) needs { G, W, Z, Ton } {
         let bw = s.ufer_bild[0].to_u64()
         s.welt.lies_fein(s.baeume, bw, j)
         s.baeume = []
+        s.welt.baue_bad(mut s.st)
+        s.laub_liste()
         s.welt.baue_haeuser() }
     else if s.warte == 2 { s.welt.baue_ufer() }
     else if s.warte == 3 { let d = move s.welt.trees
@@ -184,6 +194,7 @@ fn Spiel.baue(mut s: Spiel) needs { G, W, Z, Ton } {
         s.menu_fertig()
         W.tu("bereit", 0.0)
         W.lade("assets/schloss.glb", 23)
+        W.lade("data/leute.bin#z", 26)
         return }
     s.warte += 1
     W.stil("#balken i", "width", "${95 + s.warte}%")
@@ -222,6 +233,12 @@ fn Spiel.szene(mut s: Spiel, nr: u64, ort: V3, q: Q, ty: f64, tx: f64, nah: f64,
     s.sz.lade(nr)
     (vp, v)
 }
+/// Einbauten, Gaeste und Schwaene am Badeplatz
+fn Spiel.badeplatz(s: Spiel, C: V3, k: Kegel, spiegel: bool) needs { G } {
+    s.welt.bad.zeichne(C, k, s.mobil, spiegel)
+    s.gaeste.zeichne(C, k, s.mobil, spiegel)
+    s.schwaene.zeichne(C, k, s.mobil, spiegel)
+}
 /// Bezugspunkt aller Modelle in diesem Bild
 pub fn Spiel.mitte(s: Spiel) -> V3 { v3(s.kam.ort.x, 0.0, s.kam.ort.z) }
 pub fn Spiel.zeichne(mut s: Spiel, dt: f64) needs { G, W, Ton } {
@@ -253,14 +270,18 @@ pub fn Spiel.zeichne(mut s: Spiel, dt: f64) needs { G, W, Ton } {
     s.welt.gras_update(if s.f.modus == 1 { v3(s.f.x, s.f.y + 1.0, s.f.z) } else { k.ort })
     s.welt.ordne(k.ort)
     s.verkehr(dt)
+    s.gaeste_update(dt)
+    s.schwaene_update(dt)
     s.fx.update(dt, k.ort, R)
     s.fx.gischt_lade(R)
     s.gta.atti.lade(R, s.gta.t)
     s.eigen.rechne(R, if s.b.typ == 0 { s.b.ruder } else { 0.0 })
-    s.welt.schatten_update(k.ort, fl, s.himmel, mut s.sz, s.flotte)
+    s.welt.schatten_update(k.ort, fl, s.himmel, mut s.sz, s.flotte, s.gaeste)
     let beim = s.f.modus == 0 || hypot(s.f.x - s.b.x, s.f.z - s.b.z) < 4.0
     s.eigen.schatten(if beim { v3(s.b.x, 0.4, s.b.z) } else { v3(s.f.x, 0.4, s.f.z) }, s.himmel, R, mut s.sz)
     s.corona.zeichne(s.eigen, R, 2)
+    if !s.mobil && hypot(k.ort.x - s.welt.bad.ox, k.ort.z - s.welt.bad.oz) < 40.0 { s.gaeste.schatten(s.eigen.s_c, 60.0, true)
+        s.schwaene.schatten(s.eigen.s_c) }
     s.texturen()
     let ty = std.f64.tan(k.fov * PI / 360.0)
     let tx = ty * k.seite
@@ -276,12 +297,15 @@ pub fn Spiel.zeichne(mut s: Spiel, dt: f64) needs { G, W, Ton } {
     G.leere(B_FARBE | B_TIEFE)
     s.eigen.zeichne(0, 1, R, if s.gta.an { 1.0 } else { 0.0 }, s.nass)
     s.flotte.zeichne(false)
+    s.badeplatz(so, kegel(vps), true)
     s.gta.atti.zeichne(s.corona.p, s.corona.l[0], R)
     s.welt.zeichne(Blick { c: so, k: kegel(vps), spiegel: true }, !s.mobil)
     s.himmel_malen()
     G.an(MISCH)
     G.tiefe(0)
+    G.misch(1, 0x0303)
     s.fx.zeichne()
+    G.misch(0x0302, 0x0303)
     G.tiefe(1)
     G.aus(MISCH)
     if !s.mobil { G.blit(s.bild.sm, s.bild.s, s.bild.sw, s.bild.sh, B_FARBE | B_TIEFE)
@@ -294,6 +318,7 @@ pub fn Spiel.zeichne(mut s: Spiel, dt: f64) needs { G, W, Ton } {
     s.eigen.zeichne(0, 3, R, if s.gta.an { 1.0 } else { 0.0 }, s.nass)
     s.corona.zeichne(s.eigen, R, 0)
     s.flotte.zeichne(false)
+    s.badeplatz(k.ort, kegel(vp), false)
     s.gta.atti.zeichne(s.corona.p, s.corona.l[0], R)
     s.welt.zeichne(Blick { c: k.ort, k: kegel(vp) }, true)
     if s.flotte.str_n > 0 { s.sz.versatz(s.flotte.str_l.minus(k.ort))
@@ -321,6 +346,7 @@ pub fn Spiel.zeichne(mut s: Spiel, dt: f64) needs { G, W, Ton } {
     G.tiefe(0)
     s.flotte.spuren_zeichne(s.schaum)
     s.fx.gischt_zeichne()
+    G.misch(1, 0x0303)
     s.fx.zeichne()
     G.misch(1, 1)
     s.saeule_zeichne(R)
@@ -379,6 +405,7 @@ fn Spiel.schritt(mut s: Spiel, dt: f64) needs { G, W, Ton } {
     if s.f.modus == 1 || s.f.modus == 2 { let w = s.f.modus == 2
         s.nass = if w { 1.0 } else { max(0.0, s.nass - dt / 45.0) }
         s.gang.update(mut s.eigen.figur, dt, s.f.v, s.f.dreh, w) }
+    if s.f.modus == 0 { s.gang.daumen(mut s.eigen.figur) }
     s.corona.update(dt, mut s.eigen, mut s.gang)
     if s.e.lauf { s.e.zeit += dt / 60.0
         if s.e.zeit > 22.5 { s.e.zeit = 4.5 }
@@ -419,6 +446,23 @@ pub fn e_test(h: u64, was: [u8], a: f64, b: f64, c: f64, d: f64, e: f64, f: f64,
         s.e.regen = d
         s.wetter_neu = true }
     else if t == "hoehe" { r = s.welt.hoehe(a, b) }
+    else if t == "see" { r = s.see.hoehe(a, b, s.T) }
+    else if t == "teilchen" { r = s.fx.n.to_f64() }
+    else if t == "licht" { let v = [s.himmel.sonne, s.himmel.farbe, s.himmel.zenit, s.himmel.horizont][a.to_u64()]
+        r = if b == 0.0 { v.x } else if b == 1.0 { v.y } else { v.z } }
+    else if t == "tritt" { r = s.welt.bad.tritt(a, b) }
+    else if t == "kx" { r = s.kam.ort.x }
+    else if t == "ky" { r = s.kam.ort.y }
+    else if t == "kz" { r = s.kam.ort.z }
+    else if t == "fx" { r = s.f.x }
+    else if t == "fy" { r = s.f.y }
+    else if t == "fz" { r = s.f.z }
+    else if t == "fth" { s.f.th = a
+        s.f.y = if s.welt.bad.tritt(s.f.x, s.f.z) < 90.0 && b == 1.0 { s.welt.bad.tritt(s.f.x, s.f.z) } else { s.f.y } }
+    else if t == "schwan" { let v = s.schwaene.v[a.to_u64()]
+        r = if b == 0.0 { v.x } else if b == 1.0 { v.z } else { v.th } }
+    else if t == "gast" { let v = s.gaeste.l[a.to_u64()]
+        r = if b == 0.0 { v.ix } else if b == 1.0 { v.iz } else if v.im { 1.0 } else { 0.0 } }
     else if t == "ort" { s.ort(a, b, c) }
     else if t == "stoffe" { r = s.st.namen.len().to_f64() }
     else if t == "boote" { r = s.flotte.liste.len().to_f64() }
@@ -436,7 +480,7 @@ pub fn e_test(h: u64, was: [u8], a: f64, b: f64, c: f64, d: f64, e: f64, f: f64,
         s.f.x = b
         s.f.z = c
         s.f.th = d }
-    else if t == "sonst" { if a == 1.0 { s.gta.fahnd = b } else if a == 2.0 { s.gta.atti.warte = 0.0 } else if a == 3.0 { s.gta.leben = b } else if a == 4.0 { s.b.hp = b } else if a == 5.0 { s.explodiere(b.to_u64(), true) } else if a == 6.0 { s.gta.auftrag_t = 0.0
+    else if t == "sonst" { if a == 1.0 { s.gta.fahnd = b } else if a == 2.0 { s.gta.atti.warte = 0.0 } else if a == 10.0 { s.b.brand = b } else if a == 3.0 { s.gta.leben = b } else if a == 4.0 { s.b.hp = b } else if a == 5.0 { s.explodiere(b.to_u64(), true) } else if a == 6.0 { s.gta.auftrag_t = 0.0
             s.gta.kann = true
             // 7: Auftrag weg, 8: Ereignis melden, 9: naechstes Boot entern
             s.gta.letzter = (b.to_u64() + 5) % 6 } else if a == 7.0 { s.auftrag_weg() } else if a == 8.0 { s.ereignis(b.to_u64(), c, 0) } else if a == 9.0 { let i = s.gta.a.b
