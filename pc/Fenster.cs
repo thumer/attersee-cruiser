@@ -31,8 +31,12 @@ public sealed class Fenster : Form
     {
         base.OnLoad(e); int d = 1; DwmSetWindowAttribute(Handle, 20, ref d, 4); Masse(); SetThreadExecutionState(0x80000003); losgelassen = () => ein.Enqueue(k => k.Ruf("e_los"));
         dc = DComp.DCompositionCreateDevice<IDCompositionDevice>(null); dc.CreateTargetForHwnd(Handle, true, out ziel).CheckError(); wurzel = dc.CreateVisual(); vBild = dc.CreateVisual(); vWeb = dc.CreateVisual(); wurzel.AddVisual(vBild, false, null); wurzel.AddVisual(vWeb, true, vBild); ziel.SetRoot(wurzel); dc.Commit();
-        faden = new Thread(Lauf) { IsBackground = true, Name = "Spiel", Priority = ThreadPriority.AboveNormal }; faden.SetApartmentState(ApartmentState.MTA); faden.Start();
-               try
+        faden = new Thread(Lauf) { IsBackground = true, Name = "Spiel", Priority = ThreadPriority.AboveNormal }; faden.SetApartmentState(ApartmentState.MTA); faden.Start(); await Oberflaeche();
+    }
+    /// <summary>Bedienoberflaeche starten. Beendet sich der Browser darunter (etwa weil sich ein eben geschlossenes Spiel noch verabschiedet), wird er neu gestartet</summary>
+    int webZahl; async Task Oberflaeche()
+    {
+        for (int versuch = 0; !ende && !IsDisposed; versuch++) try
         {
             var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Ablage, "oberflaeche"), new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required --disable-features=msSmartScreenProtection")); web = await env.CreateCoreWebView2CompositionControllerAsync(Handle);
             web.DefaultBackgroundColor = Color.Transparent; var o = Marshal.GetObjectForIUnknown(vWeb.NativePointer); web.RootVisualTarget = o; web.Bounds = new Rectangle(Point.Empty, ClientSize); web.CursorChanged += (_, _) => { if (web.Cursor != IntPtr.Zero) Cursor = new Cursor(web.Cursor); }; dc.Commit();
@@ -43,9 +47,10 @@ public sealed class Fenster : Form
                 var n = Uri.UnescapeDataString(new Uri(r.Request.Uri).AbsolutePath).TrimStart('/'); var f = n == "wirt.js" ? Path.Combine(Land.Wo("ui"), "wirt.js") : Path.GetFullPath(Path.Combine(app, n)); if (n != "wirt.js" && !f.StartsWith(app + Path.DirectorySeparatorChar) || !File.Exists(f)) { r.Response = env.CreateWebResourceResponse(null, 404, "Not Found", ""); return; }
                 string typ = Path.GetExtension(f) switch { ".html" => "text/html; charset=utf-8", ".js" => "text/javascript; charset=utf-8", ".css" => "text/css; charset=utf-8", ".wasm" => "application/wasm", ".jpg" => "image/jpeg", ".png" => "image/png", ".webmanifest" => "application/manifest+json", _ => "application/octet-stream" }; r.Response = env.CreateWebResourceResponse(new MemoryStream(File.ReadAllBytes(f)), 200, "OK", "Content-Type: " + typ + "\r\nCache-Control: no-store");
             };
-            w.WebMessageReceived += (_, m) => { try { Nachricht(JsonDocument.Parse(m.WebMessageAsJson).RootElement); } catch (Exception x) { Console.Error.WriteLine("Oberfläche: " + x.Message); } }; w.NewWindowRequested += (_, n) => n.Handled = true; w.Navigate("https://attersee.real/index.html");
+            w.WebMessageReceived += (_, m) => { try { Nachricht(JsonDocument.Parse(m.WebMessageAsJson).RootElement); } catch (Exception x) { Console.Error.WriteLine("Oberfläche: " + x.Message); } }; w.NewWindowRequested += (_, n) => n.Handled = true; w.ProcessFailed += async (_, f) => { if (f.ProcessFailedKind != CoreWebView2ProcessFailedKind.BrowserProcessExited || ende) return; web = null; seiteDa = false; if (++webZahl > 5) return; await Task.Delay(700); await Oberflaeche(); }; w.Navigate("https://attersee.real/index.html"); return;
         }
-        catch (Exception x) { MessageBox.Show(this, "Die Oberfläche braucht die Microsoft-Edge-WebView2-Laufzeit.\n\n" + x.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error); Close(); }
+        catch (Exception) when (versuch < 4) { web = null; seiteDa = false; await Task.Delay(700); }
+        catch (Exception x) { MessageBox.Show(this, "Die Oberfläche braucht die Microsoft-Edge-WebView2-Laufzeit.\n\n" + x.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error); Close(); return; }
     }
     // ---------- Nachrichten der Oberflaeche
     void Nachricht(JsonElement m)
@@ -64,7 +69,7 @@ public sealed class Fenster : Form
             case "guete": wahl = (int)Z(1); neuW = true; lock (merk) merk["guete7"] = wahl.ToString(); Sichern(); break;
         }
     }
-    void Weiter() { if (!seiteDa || web == null) return; while (aus.TryDequeue(out var s)) web.CoreWebView2.PostWebMessageAsJson(s); }
+    void Weiter() { if (!seiteDa || web == null) return; try { while (aus.TryDequeue(out var s)) web.CoreWebView2.PostWebMessageAsJson(s); } catch (Exception x) when (x is InvalidOperationException or COMException) { } }
     void Sag(string s) { aus.Enqueue(s); if (IsHandleCreated && !ende) try { BeginInvoke(Weiter); } catch { } }
     static string J(params object[] a) => "[[" + string.Join(",", a.Select(x => JsonSerializer.Serialize(x))) + "]]";
     // ---------- Eingabe
@@ -85,7 +90,7 @@ public sealed class Fenster : Form
     }
     FormBorderStyle rand; FormWindowState zust; Rectangle lage; bool voll;
     void Voll() { if (!voll) { rand = FormBorderStyle; zust = WindowState; WindowState = FormWindowState.Normal; lage = Bounds; FormBorderStyle = FormBorderStyle.None; Bounds = Screen.FromHandle(Handle).Bounds; voll = true; } else { FormBorderStyle = rand; Bounds = lage; WindowState = zust; voll = false; } Focus(); }
-    void Masse() { klein = WindowState == FormWindowState.Minimized; if (klein) return; fb = Math.Max(64, ClientSize.Width); fh = Math.Max(64, ClientSize.Height); if (web != null) web.Bounds = new Rectangle(Point.Empty, ClientSize); }
+    void Masse() { klein = WindowState == FormWindowState.Minimized; if (klein) return; fb = Math.Max(64, ClientSize.Width); fh = Math.Max(64, ClientSize.Height); if (web != null) try { web.Bounds = new Rectangle(Point.Empty, ClientSize); } catch (Exception x) when (x is InvalidOperationException or COMException) { } }
     protected override void OnResize(EventArgs e) { base.OnResize(e); if (IsHandleCreated) Masse(); } protected override void OnMove(EventArgs e) { base.OnMove(e); try { web?.NotifyParentWindowPositionChanged(); } catch { } }
     protected override void OnFormClosing(FormClosingEventArgs e) { ende = true; faden?.Join(4000); try { web?.Close(); } catch { } base.OnFormClosing(e); }
     void Sichern() { try { Directory.CreateDirectory(Ablage); string s; lock (merk) s = JsonSerializer.Serialize(merk); File.WriteAllText(Path.Combine(Ablage, "stand.json"), s); } catch (Exception x) { Console.Error.WriteLine(x.Message); } }

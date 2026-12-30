@@ -10,7 +10,7 @@ pub struct Schwaene { d: Vec<Vogel>, leib: u64 = NIX, hals: u64 = NIX, kopf: u64
 /// Runde vor der Kiesbucht: am Ufer entlang und weiter draussen zurueck
 fn schwan_weg(s: f64) -> (f64, f64) {
     let a = 13.0 * cos(s) + 2.0 * sin(s * 2.0 + 1.0)
-    let q = 9.6 + 4.2 * sin(s) + 0.8 * sin(s * 3.0)
+    let q = 11.6 + 3.6 * sin(s) + 0.7 * sin(s * 3.0)
     (-2811.0 - 0.4216 * a - 0.9068 * q, 3362.0 + 0.9068 * a - 0.4216 * q)
 }
 pub fn schwaene_neu() -> Schwaene {

@@ -17,7 +17,7 @@ float3 f0von(Ob o) { return lerp(.04*o.spez, o.alb, o.metall); }
 float3 bsdf(Ob o, float3 L)
 {
     float nl = dot(o.N, L); float3 dif = o.alb*(1-o.metall); if (nl <= 0 && o.haut < .5) return any(o.lichtdurch > 0) ? o.lichtdurch*IPI*-nl : 0; float3 H = normalize(L+o.V); float nv = max(dot(o.N, o.V), 1e-3), nh = saturate(dot(o.N, H)), vh = saturate(dot(o.V, H)), n = max(nl, 0); float a = sqrt(sq(o.rau*o.rau)+2e-5*4); float3 f = F_(f0von(o), vh);
-    float3 dn = o.haut > .5 && o.kl == 6 ? sq(saturate((nl+float3(.20, .11, .08))/(1+float3(.20, .11, .08))))*.35+saturate((nl+float3(.10, .04, .02))/(1+float3(.10, .04, .02)))*.65 : n; float fd = .5+2*vh*vh*o.rau; float bu = lerp(1, (1+(fd-1)*pow(1-n, 5))*(1+(fd-1)*pow(1-nv, 5)), .8); float3 c = dif*IPI*bu*dn*(1-f)+f*D_(a, nh)*V_(a, n, nv)*n;
+    float3 dn = o.haut > .5 && (o.kl == 6 || o.kl == 20) ? sq(saturate((nl+float3(.20, .11, .08))/(1+float3(.20, .11, .08))))*.35+saturate((nl+float3(.10, .04, .02))/(1+float3(.10, .04, .02)))*.65 : n; float fd = .5+2*vh*vh*o.rau; float bu = lerp(1, (1+(fd-1)*pow(1-n, 5))*(1+(fd-1)*pow(1-nv, 5)), .8); float3 c = dif*IPI*bu*dn*(1-f)+f*D_(a, nh)*V_(a, n, nv)*n;
     if (o.samt > 0) { float i = 1/max(o.samt*o.samt, .01), s = max(1-nh*nh, .008); c += (2+i)*pow(s, i*.5)*.5*IPI/(4*max(n+nv-n*nv, .02))*n*.10*(.3+.7*dif/max(hell(dif), .02)*hell(dif)); }
     if (o.lack > 0) { float g = saturate(dot(o.N, L)); float Fc = (.04+.96*pow(1-vh, 5))*o.lack, al = sqrt(sq(o.lackrau*o.lackrau)+2e-5*4); c = c*(1-Fc)+Fc*D_(al, nh)*V_(al, g, nv)*g; }
     return c;
@@ -28,7 +28,7 @@ float3 direkt(Ob o, bool genau)
 {
     float3 L = sonnenstrahl(), L0 = L; float3 s = 0; float3 P = o.Ps+o.Ng*(.0006+o.weit*.3)+o.V*.0004; bool hin = dot(o.Ng, L0) < 0 && dot(o.N, L0) <= 0; 
     if (uSonneE.g > 1e-4) {
-        float3 f = bsdf(o, L); float tn = .0005; if (o.haut > .5 && o.kl == 6) { tn = .001+.021*smoothstep(.30, -.02, dot(o.N, L)); float3 t, b; basis(o.N, t, b); float2 u = zuf2(); P += (t*cos(u.x*6.28)+b*sin(u.x*6.28))*.0035*-log(max(u.y, .02))*.5+o.N*(.001+.0045*smoothstep(.35, 0, dot(o.N, L))); } // Abstand am Schattenrand: die Dreiecke werfen dort keine Zacken
+        float3 f = bsdf(o, L); float tn = .0005; if (o.haut > .5 && (o.kl == 6 || o.kl == 20)) { tn = .001+.021*smoothstep(.30, -.02, dot(o.N, L)); float3 t, b; basis(o.N, t, b); float2 u = zuf2(); P += (t*cos(u.x*6.28)+b*sin(u.x*6.28))*.0035*-log(max(u.y, .02))*.5+o.N*(.001+.0045*smoothstep(.35, 0, dot(o.N, L))); } // Abstand am Schattenrand: die Dreiecke werfen dort keine Zacken
         if (any(f > 0)) { float3 q = o.P+o.Ng*(dot(o.Ng, L) < 0 ? -.004 : 0); if (frei(any(o.lichtdurch > 0) || hin ? q+L*.012 : P, L, tn, 30000, ALLE, 255)) s += f*uSonneE*wolkenschatten(o.P); }
         // Sonne, vom See zurueckgeworfen: tanzende Lichter an Bordwand und Ufermauern
         if (genau && o.P.y < 3.2 && o.P.y > .01 && uSonne.y > .05) { float3 R = float3(L.x, -L.y, L.z); float nl = dot(o.N, R); if (nl > 0) { float w = o.P.y/max(L.y, .05); float3 Q = o.P+R*w; if (w < 14 && frei(P, R, .002, w*.985, ALLE, 255) && frei(Q+float3(0, .02, 0), L, .01, 60, ALLE, 255)) { float2 e = float2(.02+w*.012, 0); float2 a = wellen(Q.xz-e.xy, e.x).s, b = wellen(Q.xz+e.xy, e.x).s, c = wellen(Q.xz-e.yx, e.x).s, g = wellen(Q.xz+e.yx, e.x).s; float k = 2*w/(2*e.x); float J = abs((1+(b.x-a.x)*k)*(1+(g.y-c.y)*k)-(b.y-a.y)*(g.x-c.x)*k*k); s += o.alb*(1-o.metall)*IPI*nl*uSonneE*fres(L.y, 1.33)*min(1/(J+.12), 7); } } }

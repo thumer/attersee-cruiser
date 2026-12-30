@@ -6,6 +6,13 @@
     for (uint k = 0; k < 4; k++) { uint b = ((j >> (k*8)) & 255)*48; float g = ((w >> (k*8)) & 255)/255.; r0 += asfloat(K.Load4(b))*g; r1 += asfloat(K.Load4(b+16))*g; r2 += asfloat(K.Load4(b+32))*g; } float4 h = float4(p, 1); float3 P = float3(dot(r0, h), dot(r1, h), dot(r2, h)), N = normalize(float3(dot(r0.xyz, n), dot(r1.xyz, n), dot(r2.xyz, n))); int3 m = int3(round(N*32767));
     Z.Store3(a, asuint(P)); Z.Store2(a+12, uint2((m.x & 0xffff) | (m.y << 16), (m.z & 0xffff) | (q.y & 0xffff0000))); Z.Store4(a+20, Q.Load4(a+20)); Z.Store(a+36, Q.Load(a+36));
 }
+/// Badegaeste: Dual-Quaternionen, dazu Atem. uK[1] = erste Ecke, Knochen ab Byte, Atem ab Byte
+[numthreads(64, 1, 1)] void gast(uint i : SV_DispatchThreadID)
+{
+    if (i >= uK[0].w) return; i += uK[1].x; ByteAddressBuffer Q = ROH(uK[0].y), K = ROH(uK[0].z); RWByteAddressBuffer Z = ResourceDescriptorHeap[uK[0].x]; uint a = i*40; float3 p = asfloat(Q.Load3(a)); uint2 q = Q.Load2(a+12); float3 n = float3(int(q.x << 16) >> 16, int(q.x) >> 16, int(q.y << 16) >> 16)/32767.; uint j = Q.Load(a+20), w = Q.Load(a+24); p += n*asfloat(Q.Load(a+32))*asfloat(K.Load(uK[1].z)); float4 r = 0, d = 0;
+    for (uint k = 0; k < 4; k++) { uint b = uK[1].y+((j >> (k*8)) & 255)*32; float g = ((w >> (k*8)) & 255)/255.; r += asfloat(K.Load4(b))*g; d += asfloat(K.Load4(b+16))*g; } float l = 1/length(r); r *= l; d *= l; float3 P = p+2*cross(r.xyz, cross(r.xyz, p)+r.w*p)+2*(r.w*d.xyz-d.w*r.xyz+cross(r.xyz, d.xyz)), N = normalize(n+2*cross(r.xyz, cross(r.xyz, n)+r.w*n)); int3 m = int3(round(N*32767));
+    Z.Store3(a, asuint(P)); Z.Store2(a+12, uint2((m.x & 0xffff) | (m.y << 16), (m.z & 0xffff) | (q.y & 0xffff0000))); Z.Store4(a+20, Q.Load4(a+20)); Z.Store(a+36, Q.Load(a+36));
+}
 /// Dellen im eigenen Rumpf: Knotenmatrix und Stoesse stehen im Puffer uK[0].z
 [numthreads(64, 1, 1)] void delle(uint i : SV_DispatchThreadID)
 {

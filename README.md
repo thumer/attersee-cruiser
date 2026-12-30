@@ -17,14 +17,16 @@ Dieser Zweig (`hyperreal`) macht aus dem Browserspiel ein natives Windows-Spiel 
 
 | Stufe | gerechnet in | offener See | Badeplatz |
 |---|---|---|---|
-| 1, zwei Strahlen je Bildpunkt | 3840 × 2054 | 38,5 | 53,1 |
-| 2 | 3840 × 2054 | 23,6 | 31,0 |
-| 3 | 2560 × 1369 | 12,5 | 16,1 |
-| 4 | 2259 × 1208 | 10,6 | 13,5 |
-| 5 | 1920 × 1027 | 8,7 | 10,8 |
-| 6 | 1280 × 685 | 5,8 | 6,8 |
+| 1, zwei Strahlen je Bildpunkt | 3840 × 2054 | 38,5 | 56,8 |
+| 2 | 3840 × 2054 | 23,6 | 32,2 |
+| 3 | 2560 × 1369 | 12,6 | 16,7 |
+| 4 | 2259 × 1208 | 10,7 | 13,9 |
+| 5 | 1920 × 1027 | 8,7 | 11,3 |
+| 6 | 1280 × 685 | 5,8 | 7,1 |
 
-Zu Fuß an Land sind es auf Stufe 4 auf der Wiese 10,3 und im Wald 10,9 ms. Gras, Blumen, Laub, Farne, Moos und Zweige stehen als echte Geometrie rund um die Kamera, höchstens 60 m weit; auf dem offenen See kosten sie nichts.
+Zu Fuß an Land sind es auf Stufe 4 auf der Wiese 10,3 und im Wald 11,9 ms. Gras, Blumen, Laub, Farne, Moos und Zweige stehen als echte Geometrie rund um die Kamera, höchstens 60 m weit; auf dem offenen See kosten sie nichts. Bäume in der Nähe sind voll belaubt, mit Blattform und Rinde je Art.
+
+Am Badeplatz sind Leute: zwei Paare an den Tischen, einer am Griller, auf den Liegen, im Campingsessel, auf der Holzwand, am Holzpodest und im Wasser. Jeder hat eine eigene Bewegung (13 Leute, 19 Knochen, 12 Bilder je Sekunde, dazwischen weich gerechnet), wer nahe kommt, wird angeschaut. Das kostet dort rund 0,5 ms, weiter weg als 260 m nichts.
 
 Gestreutes Licht rechnet Oberflächen nur mit ihrer mittleren Farbe, und schwache Strahlen enden zufällig früher, die übrigen zählen dafür mehr.
 
@@ -36,7 +38,7 @@ Gestreutes Licht rechnet Oberflächen nur mit ihrer mittleren Farbe, und schwach
 | `pc/ui/` | Bedienoberfläche über dem Bild |
 | `pc/werkzeug/` | Erzeugung der Daten |
 
-**Modelle neu bauen** (Blender, je wenige Sekunden): `pc/werkzeug/bar.py` (Sail-in-Bar), `gaeste.py` (Menschen auf Bar und Booten, Körper aus den Human Base Meshes, CC0) und `schwan.py` (Schwanenfamilie) schreiben je eine GLB, `tools/glb_tausch.py` setzt sie in `app/assets/orte.glb` ein. `haende.py` und danach `kragen.py` erneuern Haut und Hemdkragen der Spielfigur, `tools/becher.py` die Chrombecher im Boot.
+**Modelle neu bauen** (Blender, je wenige Sekunden): `pc/werkzeug/bar.py` (Sail-in-Bar), `gaeste.py` (Menschen auf Bar und Booten, Körper aus den Human Base Meshes, CC0) und `schwan.py` (Schwanenfamilie) schreiben je eine GLB, `tools/glb_tausch.py` setzt sie in `app/assets/orte.glb` ein. `haende.py` und danach `kragen.py` erneuern Haut und Hemdkragen der Spielfigur, `badegaeste.py` (mit `badeszene.py`) baut die Leute am Badeplatz samt Bewegungen, Griller und Liegen nach `pc/daten/badegaeste.bin`, `tools/becher.py` die Chrombecher im Boot.
 
 Alles Weitere zu Steuerung, GTA-Modus und Quellen gilt für beide Fassungen und steht unten.
 

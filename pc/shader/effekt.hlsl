@@ -7,6 +7,8 @@ static const float2 ECK[6] = { float2(-1, 1), float2(-1, -1), float2(1, 1), floa
 float4 lage(float3 P) { return mul(uVP, float4(P-float3(0, uC.y, 0), 1)); }
 float3 sonnig() { return uSonneE*IPI; }
 float3 rundum() { return shIrr(float3(0, 1, 0))*IPI; }
+/// weiches Verdecken: vier Tiefenwerte gewichtet, sonst zeigt Rauch hinter einer Person die groben Rechenpunkte
+float frei(float2 pix, float w, float weich) { Texture2D<float4> T = B2(uK[0].y); float2 u = pix/asfloat(uK[1].xy), gr; T.GetDimensions(gr.x, gr.y); float2 q = u*gr-.5, f = frac(q); f = f*f*(3-2*f); int2 b = int2(floor(q)); float4 d; for (int i = 0; i < 4; i++) { float t = T.Load(int3(clamp(b+int2(i & 1, i >> 1), 0, int2(gr)-1), 0)).r; d[i] = saturate(((t > 1e-7 ? .1/t : 1e6)-w)/weich); } return lerp(lerp(d.x, d.y, f.x), lerp(d.z, d.w, f.x), f.y); }
 float ferne(float2 pix) { float d = B2(uK[0].y).SampleLevel(sP, pix/asfloat(uK[1].xy), 0).r; return d > 1e-7 ? .1/d : 1e6; }
 
 R teilV(uint v : SV_VertexID, uint n : SV_InstanceID)
@@ -17,7 +19,7 @@ R teilV(uint v : SV_VertexID, uint n : SV_InstanceID)
 }
 float4 teilP(R i) : SV_Target
 {
-    float t = i.a.y, st = i.a.w, l = dot(i.q, i.q), z = i.b.w*31.7; int a = int(i.a.x+.5); if (l > 1 && a < 3) discard; float2 q = i.q; float w = i.p.w, f_ = ferne(i.p.xy); float weich = a == 0 || a == 1 || a == 4 || a == 5 ? .5 : .02; float k = saturate((f_-w)/weich); if (k <= 0) discard; k *= i.a.z;
+    float t = i.a.y, st = i.a.w, l = dot(i.q, i.q), z = i.b.w*31.7; int a = int(i.a.x+.5); if (l > 1 && a < 3) discard; float2 q = i.q; float w = i.p.w, weich = a == 0 || a == 1 || a == 4 || a == 5 ? .5 : .02; float k = frei(i.p.xy, w, weich); if (k <= 0) discard; k *= i.a.z;
     float3 licht = sonnig()*wolkenschatten(i.P), um = rundum(); float4 c = 0;
     if (a == 0) { float2 u = q*1.6; u.y -= t*2.7; float2 v = float2(fbm2(u*1.1+z, 3), fbm2(u*1.3-z, 3))-.5; float n1 = fbm2(u*1.5+v*1.4+z, 4), n2 = fbm2(u*4.1+v*2-float2(0, t*3)+z*2, 3), f = (1-l)*1.35+n1*1.5+n2*.8-1.3; f *= smoothstep(0, .10, t)*(1-t); f = saturate(f*1.7); float3 g = lerp(float3(1, .09, .006), float3(1, .27, .025), smoothstep(.08, .42, f)); g = lerp(g, float3(1, .62, .17), smoothstep(.55, 1, f)); float s = smoothstep(.05, .35, f); float dk = smoothstep(.25, .75, n2+(n1-.5)*.8); c = float4(g*s*(.35+f*f*4.2)*lerp(.35, 1.15, dk)*st*2.1, s*.82); }
     else if (a == 1) { float2 u = q*1.5; float2 v = float2(fbm2(u*.9+z+float2(0, -t*.7), 3), fbm2(u*1.1-z, 3))-.5; float2 U = u+v*1.5; float n1 = fbm2(U*1.3+z+float2(0, -t*.6), 5), d = saturate((1-l)*1.5+n1*2.1-1.55); float2 sl = float2(dot(uV[0].xyz, uSonne), dot(uV[1].xyz, uSonne)); float n2 = fbm2((U+sl*.22)*1.3+z+float2(0, -t*.6), 4), schatten = exp(-max((1-dot(q+sl*.3, q+sl*.3))*1.2+n2*2.1-1.4, 0)*1.5); d *= smoothstep(0, .08, t)*pow(1-t, 1.15)*st; float3 g = i.b.x*(um*1.1+licht*(.15+1.1*schatten)); c = float4(g*d, d); }

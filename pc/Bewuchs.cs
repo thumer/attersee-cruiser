@@ -122,12 +122,14 @@ public sealed partial class Land
     {
         var r = new Wuerfel(i * 73856093 ^ j * 19349663); var l = new List<Halt>(); for (int k = 0; k < 7; k++)
         {
-            float a = x + r.U(-1, 1), b = z + r.U(-1, 1); if (!ImPlatz(a, b, 1.2f) || StrNah(a, b)) continue; float y = PlatzH(a, b); if (y < .3f) continue; int kl = PlatzK(a, b); bool gl = true; foreach (var (u, v) in new[] { (.45f, 0f), (-.45f, 0f), (0f, .45f), (0f, -.45f) }) if (PlatzK(a + u, b + v) != kl || MathF.Abs(PlatzH(a + u, b + v) - y) > .4f) gl = false; if (!gl) continue; float hx = (PlatzH(a + .4f, b) - PlatzH(a - .4f, b)) / .8f, hz = (PlatzH(a, b + .4f) - PlatzH(a, b - .4f)) / .8f, w = r.U(0, 6.2832f); if (In(STUFEN, a, b) || In(OBEN, a, b) || In(DUNKEL, a, b)) continue;
+            float a = x + r.U(-1, 1), b = z + r.U(-1, 1); if (!ImPlatz(a, b, 1.2f) || StrNah(a, b)) continue; float y = PlatzH(a, b); if (y < .3f) continue; int kl = PlatzK(a, b); bool gl = true; foreach (var (u, v) in new[] { (.45f, 0f), (-.45f, 0f), (0f, .45f), (0f, -.45f) }) if (PlatzK(a + u, b + v) != kl || MathF.Abs(PlatzH(a + u, b + v) - y) > .4f) gl = false; if (!gl) continue; float hx = (PlatzH(a + .4f, b) - PlatzH(a - .4f, b)) / .8f, hz = (PlatzH(a, b + .4f) - PlatzH(a, b - .4f)) / .8f, w = r.U(0, 6.2832f); if (In(STUFEN, a, b) || In(OBEN, a, b) || In(DUNKEL, a, b) || Belegt(a, b)) continue;
             void Setz(Vorlage_[] v, float R, byte art) => l.Add(new Halt { V = v[r.G(v.Length)], Ton = r.G(TOENE), X = a, Z = b, Y = y, C = MathF.Cos(w), S = MathF.Sin(w), Gr = 1, Sy = 1, Nx = hx, Nz = hz, R = R * r.U(.85f, 1.15f), Art = art });
             if (kl == 2 || kl == 3) { Setz(pKies, 15, 2); if (kl == 3 && r.R() < .4f || r.R() < .06f) Setz(pStreu, 26, 2); } else if (kl == 4) { if (r.R() < .75f) Setz(pStreu, 26, 2); if (r.R() < .10f) Setz(pKlee, 14, 2); } else if (kl == 1) { float f = Fleck(a, b, .22f); if (f > .45f && r.R() < .6f) Setz(pKlee, 13, 2); if (f < .55f && r.R() < .30f) Setz(pBlume, 24, 2); }
         }
         return l.ToArray();
     }
+    /// <summary>Unter Handtuch, Kuehlbox, Tasche und Schlapfen liegt nichts Loses, sonst sticht es durch (Lage wie in werkzeug/badeszene.py)</summary>
+    static bool Belegt(float x, float z) { foreach (var (X, Z, w, a, b) in new[] { (-2811.75f, 3366.35f, -1.722f, .45f, .85f), (-2807.15f, 3357.22f, .777f, .21f, .13f), (-2805.58f, 3352.50f, 1.136f, .23f, .10f), (-2812.68f, 3368.09f, -2.006f, .13f, .13f), (-2805.85f, 3353.36f, -.757f, .13f, .13f) }) { float dx = x - X, dz = z - Z, c = MathF.Cos(w), s = MathF.Sin(w); if (MathF.Abs(c * dx - s * dz) < a + .43f && MathF.Abs(s * dx + c * dz) < b + .43f) return true; } return false; }
     static int Zk(int i, int j) => (j + 7000) * 13000 + i + 6500;
     /// <summary>Haengt den Ring um die Kamera an die bewegliche Teileliste an. m: Lage relativ zur Kamera (x, z), Hoehe absolut</summary>
     public void Ring(Vector3 C, List<RaytracingInstanceDescription> ziel)

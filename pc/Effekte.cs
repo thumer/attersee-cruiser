@@ -7,7 +7,7 @@ namespace AtterseeReal;
 
 public unsafe sealed partial class Bildner
 {
-    ID3D12PipelineState mTeil, mGischt, mSaeule, mSpur; Bild spurT; Puf teilP, gischtP, spurV, spurI; int spurFassung = -1; const int SN = 1024; const float SK = 720;
+    ID3D12PipelineState mTeil, mGischt, mSaeule, mSpur; Bild spurT; Puf teilP, gischtP, rauchP, spurV, spurI; int spurFassung = -1; const int SN = 1024; const float SK = 720;
     void EffektShader(Action<Action> P)
     {
         P(() => mTeil = G.Maler("effekt.hlsl", "teil", Format.R16G16B16A16_Float)); P(() => mGischt = G.Maler("effekt.hlsl", "gischt", Format.R16G16B16A16_Float)); P(() => mSaeule = G.Maler("effekt.hlsl", "saeule", Format.R16G16B16A16_Float)); P(() => mSpur = G.Maler("effekt.hlsl", "spur", Format.R8_UNorm));
@@ -22,9 +22,10 @@ public unsafe sealed partial class Bildner
     }
     void Effekte(Kern k, ulong rk)
     {
-        bool da = false; foreach (var z in k.Zuege) da |= z.Art is Art.Teilchen or Art.Gischt or Art.Saeule; if (!da) return; var q = RR ? aus : farbe; const ResourceStates LES = ResourceStates.NonPixelShaderResource | ResourceStates.PixelShaderResource;
+        bool da = false; foreach (var z in k.Zuege) da |= z.Art is Art.Teilchen or Art.Gischt or Art.Saeule; var rauch = Grillrauch(out int rz, k.Szene[88], k.Szene[100]); if (!da && rz == 0) return; if (rz > 0) Hoch(ref rauchP, rauch, rauch.Length); var q = RR ? aus : farbe; const ResourceStates LES = ResourceStates.NonPixelShaderResource | ResourceStates.PixelShaderResource;
         foreach (var z in k.Zuege) { if (z.Art == Art.Teilchen && Daten(k, z) is { } a) Hoch(ref teilP, a, z.Stueck * 48); else if (z.Art == Art.Gischt && Daten(k, z) is { } b) Hoch(ref gischtP, b, z.Stueck * 28); }
         G.Schranke(tiefe, LES); G.Schranke(wolkS, LES); G.Male(q, 0); uint[] K(uint d, params float[] w) { var r = new uint[12]; r[0] = d; r[1] = (uint)tiefe.Srv; r[4] = U(ZB); r[5] = U(ZH); for (int i = 0; i < w.Length; i++) r[8 + i] = U(w[i]); return r; }
+        if (rz > 0) G.Zeichne(mTeil, rk, K((uint)rauchP.Srv), 6, rz);
         foreach (var z in k.Zuege) if (z.Art == Art.Gischt && gischtP != null) G.Zeichne(mGischt, rk, K((uint)gischtP.Srv), 6, z.Stueck); else if (z.Art == Art.Teilchen && teilP != null) G.Zeichne(mTeil, rk, K((uint)teilP.Srv), 6, z.Stueck); else if (z.Art == Art.Saeule && z.D is { Length: 4 } o) G.Zeichne(mSaeule, rk, K(0, o), 28 * 6);
         G.Lesen(q, tiefe, wolkS);
     }

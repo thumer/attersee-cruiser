@@ -435,6 +435,7 @@ pub fn e_test(h: u64, was: [u8], a: f64, b: f64, c: f64, d: f64, e: f64, f: f64,
         s.e.regen = d
         s.wetter_neu = true }
     else if t == "hoehe" { r = s.welt.hoehe(a, b) }
+    else if t == "see" { r = s.see.hoehe(a, b, s.T) }
     else if t == "ort" { s.ort(a, b, c) }
     else if t == "stoffe" { r = s.st.namen.len().to_f64()
         for n in s.st.namen { W.sag(n) } }
