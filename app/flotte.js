@@ -65,7 +65,7 @@ export class Flotte {
   mensch(rnd) { const c = a => new THREE.Color(a[rnd()*a.length|0]); return { hemd: c(HEMD), haar: c(HAAR), hose: c(HOSE), g: .94+rnd()*.12 }; }
   baue(glb, ufer) {
     this.glb = glb; const w = this.w, mob = this.mobil, rnd = zufall(91), c = a => new THREE.Color(a[rnd()*a.length|0]), H = { hemd: 'hemd', haar: 'haar', hose: 'hose' }, n = mob ? 30 : 90;
-    this.satz('motorboot', n, { rumpf: 'rumpf' }); this.satz('holzboot', n); this.satz('planenboot', n, { rumpf: 'rumpf', plane: 'plane' }); this.satz('ruderboot', n); this.satz('segelboot', mob ? 50 : 130, { rumpf: 'rumpf' }); this.satz('segelpersenning', n, { segelblau: 'plane' }); this.satz('segel', mob ? 40 : 90); this.satz('badeinsel', 12); this.satz('bar', 1); this.satz('badeplatz', 1); this.satz('gast_sitzt', mob ? 14 : 40, H); this.satz('gast_steht', mob ? 6 : 14, H); this.satz('gast_boot', mob ? 8 : 26, H); for (const g of ['gast_sitzt', 'gast_steht', 'gast_boot']) this.satz(g+'_f', 40, H); this.nahG = mob ? 9 : 26;
+    this.satz('motorboot', n, { rumpf: 'rumpf' }); this.satz('holzboot', n); this.satz('planenboot', n, { rumpf: 'rumpf', plane: 'plane' }); this.satz('ruderboot', n); this.satz('segelboot', mob ? 50 : 130, { rumpf: 'rumpf' }); this.satz('segelpersenning', n, { segelblau: 'plane' }); this.satz('segel', mob ? 40 : 90); this.satz('badeinsel', 12); this.satz('bar', 1); this.satz('gast_sitzt', mob ? 14 : 40, H); this.satz('gast_steht', mob ? 6 : 14, H); this.satz('gast_boot', mob ? 8 : 26, H); for (const g of ['gast_sitzt', 'gast_steht', 'gast_boot']) this.satz(g+'_f', 40, H); this.nahG = mob ? 9 : 26;
     const neu = this.neu = (typ, x, z, th, o = {}) => { const b = { typ, x, z, th, v: 0, r: 0, p: rnd()*6, g: .9+rnd()*.25, rumpf: c(RUMPF), plane: c(PLANE), R: 3, ...o }; this.liste.push(b); return b; };
     const frei = this.frei = (x, z, d) => !w.imHaus(x, z) && Math.hypot(x-BAR.x, z-BAR.z) > 34 && this.liste.every(b => Math.hypot(b.x-x, b.z-z) > d);
     // an Stegen
@@ -80,7 +80,7 @@ export class Flotte {
     this.inseln = []; for (const [x, z, nx, nz] of ufer.linie()) { if (this.inseln.length > 9 || rnd() > .0009) continue; const X = x-nx*42, Z = z-nz*42; if (w.hoehe(X, Z) < -1.6 && frei(X, Z, 26)) this.inseln.push([X, Z, rnd()*6]); } this.inseln.push([BAD.x-34, BAD.z-4, .4]);
     // Gaeste der Bar
     this.gaeste = []; const zd = .82; for (const [x, y] of [[-.9, 1.6], [-.9, -1.6], [2.3, 1.5], [2.3, -1.5], [4.1, .2]]) for (const a of [.6, 2.7, 4.7]) if (rnd() < .72) this.gaeste.push({ t: 'gast_sitzt', x: x+.70*Math.cos(a), z: -(y+.70*Math.sin(a)), y: zd+.47-.9675, th: a+Math.PI, ...this.mensch(rnd) }); const bx = -10.6/2+1.35; for (const y of [-1.4, 0, .7]) this.gaeste.push({ t: 'gast_steht', x: bx+1.75, z: -y, y: zd, th: Math.PI+(rnd()-.5)*.7, ...this.mensch(rnd) }); this.gaeste.push({ t: 'gast_steht', x: bx-.15, z: .5, y: zd, th: .1, ...this.mensch(rnd) });
-    this.spuren(); this.strasse();
+    this.spuren(); this.strasse(); w.platz.baue(this);
   }
   /** Zweites Bootspaket: neue Arten einfuehren, einige liegende Boote tauschen, weitere fahren lassen */
   mehr(glb) {
@@ -122,12 +122,10 @@ export class Flotte {
     for (const [x, z, th] of this.inseln) if (Math.hypot(x-C.x, z-C.z) < weit*.5) this.dazu('badeinsel', this.setze({ x, z, th, g: 1 }, see.hoehe(x, z, T)*.5-.06, k*.5*Math.sin(T+x), k*.5*Math.sin(T*1.2+z)), {});
     const db = Math.hypot(BAR.x-C.x, BAR.z-C.z); if (db < 3500) { const th = BAR.th+.04*Math.sin(T*.05), M = this.Mr = (this.Mr || new THREE.Matrix4()).copy(this.setze({ x: BAR.x, z: BAR.z, th, g: 1 }, .02*Math.sin(T*.9), .006*Math.sin(T*.8)*(.4+wind), .009*Math.sin(T*1.05)*(.4+wind))); this.dazu('bar', M, {}); if (db < 420) for (const g of this.gaeste) this.auf(M, g.t, g.x, g.y, g.z, g.th, g); }
     if (this.mitSchloss) { const d = Math.hypot(-2680-C.x, -4850-C.z); if (d < 9000) this.dazu(d < (this.mobil ? 260 : 600) ? 'schloss' : 'schloss_f', this.M.makeTranslation(-2680, 0, -4850), {}); }
-    if (Math.hypot(BAD.x-C.x, BAD.z-C.z) < 1600) this.dazu('badeplatz', this.M.makeTranslation(BAD.x, 0, BAD.z), {});
     for (const s of Object.values(this.S)) for (const m of s.t) { m.count = m.sch.count = s.n; m.visible = m.sch.visible = s.n > 0; if (s.n) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; } } for (const s of Object.values(this.S)) { if (s.sd || s.sa) { s.iD.needsUpdate = s.iE.needsUpdate = true; if (!s.sd) { s.iD.array.fill(0); s.iE.array.fill(0); } } s.sa = s.sd; s.sd = 0; }
     const n = this.nS; this.spur.forEach((b, i) => { if (b.weg || b.sinkt || b.hy > .4) { b.sp.length = 0; this.sP.fill(-50, i*n*6, (i+1)*n*6); return; } const nah = Math.hypot(b.x-C.x, b.z-C.z) < 400, q = b.sp, l = q[0]; const he = TYP[b.typ].L*.44; if (l && Math.hypot(b.x-l[0], b.z-l[1]) > 60) q.length = 0; if (!l || Math.hypot(b.x-l[0], b.z-l[1]) > he-.4+Math.max(0, b.v-9)*.07) { q.unshift([b.x-Math.cos(b.th)*he, b.z+Math.sin(b.th)*he, b.th]); if (q.length > n) q.pop(); } if (!q.length) return; for (let j = 0; j < n; j++) { const a = q[Math.min(j, q.length-1)], br = TYP[b.typ].B*.35+j*.24, kx = Math.sin(a[2])*br, kz = Math.cos(a[2])*br, o = (i*n+j)*6, y = (nah ? see.hoehe(a[0], a[1], T) : 0)+.07; this.sP.set([a[0]-kx, y, a[1]-kz, a[0]+kx, y, a[1]+kz], o); } }); this.sA.needsUpdate = true;
   }
-  /** Moebel am Badeplatz fuer die Figur: [x, z, halbe Laenge, halbe Breite] */
-  imWeg(x, z) { const X = x-BAD.x, Z = z-BAD.z; if (Math.abs(X) > 12 || Math.abs(Z) > 12) return false; const a = .28, c = Math.cos(a), s = Math.sin(a); return [[-3.1, 2.3, 1.1, 1], [.6, -2.5, 1.2, 1], [-1.65, .6, .9, 1.3], [6.6, 4.4, .3, .3]].some(([p, q, l, b]) => Math.abs(X-p) < l+.15 && Math.abs(Z-q) < b+.05); }
+  imWeg(x, z) { return this.w.platz.imWeg(x, z); }
   /** gesunkenes Boot anderswo neu einsetzen */
   erneuern(b) { b.sinkt = 0; b.hp = 1; b.russ = 0; b.beule = null; b.brand = 0; if (b.typ in TYP && b.leute0) [b.fahrer, b.gast] = b.leute0; if (!b.fahrt) return; for (let i = 0; i < 60; i++) { const x = -9000+Math.random()*11000, z = -8000+Math.random()*19000; if (this.w.hoehe(x, z) < b.tief && Math.hypot(x-this.Cx, z-this.Cz) > 700) { b.x = x; b.z = z; return; } } }
   /** Mensch ueber Bord: fliegt von (x, y, z) los und schwimmt dann */
